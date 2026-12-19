@@ -1,0 +1,16 @@
+{
+  "title": "Math in Notebooks",
+  "description": "Formulas that look like formulas while you type them, with 2D and 3D graphs, in the cells of a Jupyter notebook.",
+  "jupyter.lab.toolbars": {
+    "Notebook": [
+      {
+        "name": "insert-math",
+        "command": "jupyterlab-notebook-math:insert",
+        "rank": 51
+      }
+    ]
+  },
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

@@ -1,0 +1,16 @@
+/* Copyright (c) 2026 Dmytro Prytula. SPDX-License-Identifier: MIT */
+
+.jp-SceneEditor { flex: 1 1 auto; min-width: 0; border: 1px solid var(--jp-border-color1); border-radius: 4px; overflow: hidden; background: var(--jp-layout-color0); }
+.jp-SceneEditor-bar { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 10px; border-bottom: 1px solid var(--jp-border-color2); background: var(--jp-layout-color1); color: var(--jp-ui-font-color2); font-size: var(--jp-ui-font-size1); }
+.jp-SceneEditor-bar button { border: 0; border-radius: 3px; padding: 3px 10px; background: none; color: var(--jp-ui-font-color1); font: inherit; cursor: pointer; }
+.jp-SceneEditor-bar button:hover { background: var(--jp-layout-color2); }
+.jp-SceneEditor iframe { display: block; width: 100%; border: 0; }
+.jp-SceneEditor.jp-mod-closing { pointer-events: none; }
+
+/* The page is in the place of the rendered cell, and the cell's own buttons would be over those of the page. */
+.jp-mod-sceneOpen .jp-MarkdownOutput, .jp-mod-sceneOpen .jp-InputArea-editor, .jp-mod-sceneOpen .jp-cell-toolbar { display: none !important; }
+
+/* The picture is drawn for a light theme on white. The same as the IDE plugin does to it. */
+.jp-mod-mathScene .jp-MarkdownOutput { background: var(--jp-layout-color0); isolation: isolate; }
+.jp-mod-mathScene .jp-MarkdownOutput img { mix-blend-mode: multiply; }
+[data-jp-theme-light="false"] .jp-mod-mathScene .jp-MarkdownOutput img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }

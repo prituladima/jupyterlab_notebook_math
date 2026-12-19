@@ -1,0 +1,8 @@
+node_modules/
+dist/
+__pycache__/
+*.egg-info/
+.venv/
+.ipynb_checkpoints/
+/jupyterlab_notebook_math/labextension/
+/.idea/

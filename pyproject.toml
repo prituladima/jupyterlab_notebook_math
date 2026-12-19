@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Dmytro Prytula
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["hatchling>=1.27", "jupyterlab>=4.2,<5", "hatch-jupyter-builder>=0.9"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jupyterlab-notebook-math"
+version = "0.1.0"
+description = "Formulas that look like formulas while you type them, with 2D and 3D graphs, in the cells of a Jupyter notebook"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Dmytro Prytula" }]
+requires-python = ">=3.9"
+keywords = ["jupyter", "jupyterlab", "jupyterlab-extension", "math", "graphing", "latex"]
+classifiers = [
+  "Framework :: Jupyter",
+  "Framework :: Jupyter :: JupyterLab",
+  "Framework :: Jupyter :: JupyterLab :: 4",
+  "Framework :: Jupyter :: JupyterLab :: Extensions",
+  "Framework :: Jupyter :: JupyterLab :: Extensions :: Prebuilt",
+  "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Homepage = "https://github.com/prituladima/jupyterlab_notebook_math"
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["jupyterlab_notebook_math/labextension"]
+exclude = [".github", "node_modules", "web/node_modules"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"jupyterlab_notebook_math/labextension" = "share/jupyter/labextensions/jupyterlab-notebook-math"
+
+[tool.hatch.build.targets.wheel]
+packages = ["jupyterlab_notebook_math"]
+exclude = ["jupyterlab_notebook_math/labextension"]
+
+# Builds the JavaScript when the package is built from its sources, which needs Node.js.
+[tool.hatch.build.hooks.jupyter-builder]
+build-function = "hatch_jupyter_builder.npm_builder"
+ensured-targets = ["jupyterlab_notebook_math/labextension/package.json", "jupyterlab_notebook_math/labextension/page/index.html"]
+skip-if-exists = ["jupyterlab_notebook_math/labextension/page/index.html"]
+
+[tool.hatch.build.hooks.jupyter-builder.build-kwargs]
+build_cmd = "build"
+npm = ["npm"]

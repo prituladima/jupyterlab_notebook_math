@@ -1,0 +1,329 @@
+// Copyright (c) 2026 Dmytro Prytula
+// SPDX-License-Identifier: MIT
+
+// Cells of a notebook that are edited with a page of their own. They are Markdown cells with a scene in a comment, see
+// kind.js for what is special about them, and everything else here is the same in all three plugins:
+// jupyterlab_notebook_excalidraw, jupyterlab_notebook_math and jupyterlab_notebook_graph. They do not know each other, and
+// each looks at its own cells only.
+//
+// A Markdown cell that JupyterLab wants to show as text, because of a double-click or Enter, is kept rendered, and the page
+// is shown in the cell instead. The page is the one that the plugin for JetBrains IDEs has in its browser, see web/; here it
+// is in an <iframe>, so that its styles, keys and focus are its own.
+import { Clipboard } from "@jupyterlab/apputils";
+import { PageConfig, URLExt } from "@jupyterlab/coreutils";
+import { MimeModel } from "@jupyterlab/rendermime";
+import { Widget } from "@lumino/widgets";
+import { kind } from "./kind.js";
+
+const PICTURE_WAIT_MS = 5000;
+/** The same as in web/src. */
+const PICTURE_SCALE = 2;
+const SAVE_WAIT_MS = 700;
+const OPTIONS_KEY = `${kind.name}:options`;
+
+const sourceOf = (cell) => cell.model.sharedModel.getSource();
+const isMarkdown = (cell) => cell.model.type === "markdown";
+
+function storedOptions() {
+  try {
+    return JSON.parse(localStorage.getItem(OPTIONS_KEY)) ?? {};
+  }
+  catch {
+    return {};
+  }
+}
+
+/** The page in a cell, from opening it until its last picture has arrived. */
+class CellEditor extends Widget {
+  /** @param owner {commands, theme(), finish(editor)} */
+  constructor(cell, scene, owner) {
+    super();
+    this.addClass("jp-SceneEditor");
+    this.cell = cell;
+    this.owner = owner;
+    this.scene = scene;
+    this.picture = { due: false, arrived: null };
+
+    const bar = document.createElement("div");
+    bar.className = "jp-SceneEditor-bar";
+    const title = document.createElement("span");
+    title.textContent = kind.label;
+    const done = document.createElement("button");
+    done.textContent = "✓ Done";
+    done.title = "Finish editing; selecting another cell does the same";
+    done.addEventListener("click", () => owner.finish(this));
+    bar.append(title, done);
+
+    this.frame = document.createElement("iframe");
+    this.frame.title = kind.label;
+    this.frame.style.height = this.frameHeight(scene ? null : kind.emptyHeight ?? null);
+    // For bridge.js, which the page runs first.
+    this.frame.notebookHost = { theme: owner.theme(), options: storedOptions(), receive: (message) => this.receive(JSON.parse(message)) };
+    this.frame.src = URLExt.join(PageConfig.getOption("fullLabextensionsUrl") || URLExt.join(PageConfig.getBaseUrl(), "lab/extensions"), kind.name, "page/index.html");
+    this.node.append(bar, this.frame);
+    cell.model.sharedModel.changed.connect(this.sourceChanged, this);
+  }
+
+  dispose() {
+    if (this.isDisposed) return;
+    this.cell.model?.sharedModel.changed.disconnect(this.sourceChanged, this);
+    this.picture.arrived?.();
+    super.dispose();
+  }
+
+  get page() { return this.frame.contentWindow?.[kind.global]; }
+
+  frameHeight(height) { return height ? `${height}px` : `min(${kind.height}px, 80vh)`; }
+
+  receive(message) {
+    if (this.isDisposed) return;
+    switch (message.type) {
+      case "ready":  // also when JupyterLab has taken the cell out of the page and put it back, which loads the frame again
+        this.frame.contentWindow.addEventListener("keydown", (event) => this.keyDown(event), true);
+        this.openScene();
+        break;
+      case "changed":
+        this.picture.due = true;
+        this.store(message.empty ? "" : message.scene, message.markdown ?? null);
+        break;
+      case "picture":
+        this.storePictures(message);
+        this.picture.due = false;
+        this.picture.arrived?.();
+        break;
+      case "height":
+        this.frame.style.height = this.frameHeight(message.height);
+        break;
+      case "done":
+        this.owner.finish(this);
+        break;
+      case "broken":
+        this.owner.finish(this, true);
+        break;
+      case "copy":
+        Clipboard.copyToSystem(message.text);
+        break;
+      case "option":
+        localStorage.setItem(OPTIONS_KEY, JSON.stringify({ ...storedOptions(), [message.name]: message.value }));
+        break;
+      case "chooseFile":
+        this.chooseFile(message.images);
+        break;
+    }
+  }
+
+  openScene() {
+    this.frame.contentWindow.focus();
+    this.page.open("cell", this.scene, this.owner.theme().dark);
+    if (this.scene && !this.cell.model.attachments.has(kind.attachment) && sourceOf(this.cell).includes(kind.picture)) {
+      this.picture.due = true;
+      this.page.picture("cell", this.scene);
+    }
+  }
+
+  /** The shortcuts that are for the notebook although the page has the focus. */
+  keyDown(event) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      event.stopPropagation();
+      setTimeout(() => this.owner.commands.execute("docmanager:save"), SAVE_WAIT_MS);  // after the page has told its last changes
+    }
+  }
+
+  store(scene, markdown) {
+    const source = sourceOf(this.cell);
+    if (!kind.text.isScene(source)) return;  // it was turned into something else
+    this.scene = scene;
+    const changed = kind.text.withScene(source, scene, markdown);
+    if (changed !== source) this.cell.model.sharedModel.setSource(changed);
+    if (!scene) for (const name of [kind.attachment, kind.darkAttachment]) if (name && this.cell.model.attachments.has(name)) this.cell.model.attachments.remove(name);
+  }
+
+  storePictures({ png, light = png }) {
+    const { attachments } = this.cell.model;
+    if (!light || !sourceOf(this.cell).includes(kind.picture)) return;
+    attachments.set(kind.attachment, { [light.startsWith("/9j/") ? "image/jpeg" : "image/png"]: light });
+    // The IDE's picture for dark themes is outdated now. JupyterLab would not save a new one, as the text does not mention it.
+    if (kind.darkAttachment && attachments.has(kind.darkAttachment)) attachments.remove(kind.darkAttachment);
+  }
+
+  /** By the page, or by something else, such as undoing in the notebook: then the page shows that. */
+  async sourceChanged() {
+    const scene = await kind.text.sceneIn(sourceOf(this.cell));
+    if (this.isDisposed || this.closing || scene === this.scene) return;
+    if (scene === null) return this.owner.finish(this);
+    this.scene = scene;
+    this.page?.open("cell", scene, this.owner.theme().dark);
+  }
+
+  setTheme(theme) {
+    if (this.page?.setTheme) this.page.setTheme(theme);
+    else this.page?.setDark?.(theme.dark);
+  }
+
+  /** The page asks for a file, as the browser of an IDE cannot. */
+  chooseFile(onlyImages) {
+    const input = document.createElement("input");
+    input.type = "file";
+    if (onlyImages) input.accept = "image/*";
+    input.addEventListener("cancel", () => this.page?.fileChosen(null));
+    input.addEventListener("change", () => {
+      const [file] = input.files;
+      const reader = new FileReader();
+      reader.onload = () => this.page?.fileChosen({ name: file.name, type: file.type, data: reader.result.split(",")[1] ?? "" });
+      reader.onerror = () => this.page?.fileChosen(null);
+      reader.readAsDataURL(file);
+    });
+    input.click();
+  }
+
+  /** Stores the last changes; done when their picture is stored too. */
+  async close() {
+    this.closing = true;
+    this.addClass("jp-mod-closing");
+    this.page?.close();
+    if (!this.picture.due || this.isDisposed) return;
+    await Promise.race([
+      new Promise((resolve) => { this.picture.arrived = resolve; }),
+      new Promise((resolve) => setTimeout(resolve, PICTURE_WAIT_MS)),
+    ]);
+  }
+}
+
+/** The cells of one notebook. */
+class NotebookCells {
+  constructor(app, panel, themes) {
+    this.app = app;
+    this.commands = app.commands;
+    this.panel = panel;
+    this.notebook = panel.content;
+    this.themes = themes;
+    this.known = new WeakSet();
+    /** Cells whose text the user wants to see. */
+    this.asText = new WeakSet();
+    this.editor = null;
+
+    this.notebook.modelChanged.connect(this.watchModel, this);
+    this.notebook.activeCellChanged.connect((_, cell) => { if (this.editor && this.editor.cell !== cell) this.finish(this.editor); });
+    this.watchModel();
+    const themeChanged = () => this.editor?.setTheme(this.theme());
+    themes?.themeChanged.connect(themeChanged);
+    panel.disposed.connect(() => themes?.themeChanged.disconnect(themeChanged));
+  }
+
+  theme() {
+    const dark = !!this.themes?.theme && !this.themes.isLight(this.themes.theme);
+    return { dark, background: getComputedStyle(document.body).getPropertyValue("--jp-layout-color0").trim() || (dark ? "#111111" : "#ffffff") };
+  }
+
+  watchModel() {
+    const cells = this.notebook.model?.cells;
+    if (!cells) return;
+    const watch = () => { for (const cell of this.notebook.widgets) this.watchCell(cell); };
+    cells.changed.connect(() => queueMicrotask(watch));
+    watch();
+  }
+
+  watchCell(cell) {
+    if (this.known.has(cell) || cell.isDisposed || !isMarkdown(cell)) return;
+    this.known.add(cell);
+    const mark = () => cell.toggleClass(`jp-mod-${kind.global}Scene`, kind.text.isScene(sourceOf(cell)) && !kind.text.hasImages?.(sourceOf(cell)));
+    cell.model.contentChanged.connect(mark);
+    mark();
+    cell.node.addEventListener("load", ({ target }) => {  // pictures have more pixels than they are large, to be sharp
+      if (target.tagName !== "IMG" || target.alt !== kind.pictureName || !kind.text.isScene(sourceOf(cell))) return;
+      target.style.width = `${target.naturalWidth / (kind.text.pictureScale?.(sourceOf(cell)) ?? PICTURE_SCALE)}px`;
+    }, true);
+    cell.renderedChanged.connect((_, rendered) => {
+      if (rendered) this.asText.delete(cell);
+      else if (!this.asText.has(cell) && kind.text.isScene(sourceOf(cell)) && !cell.readOnly) this.open(cell);
+    });
+  }
+
+  async open(cell) {
+    if (this.editor?.cell === cell) {
+      cell.rendered = true;
+      return;
+    }
+    const scene = await kind.text.sceneIn(sourceOf(cell));
+    if (scene === null || cell.isDisposed) return;  // a comment that only looks like a scene: plain Markdown
+    if (this.editor) this.finish(this.editor);
+    await cell.ready;
+    if (cell.isDisposed) return;
+    this.notebook.mode = "command";
+    cell.rendered = true;
+    const editor = new CellEditor(cell, scene, this);
+    this.editor = editor;
+    cell.addClass("jp-mod-sceneOpen");
+    cell.inputArea.layout.addWidget(editor);
+    requestAnimationFrame(() => editor.node.scrollIntoView?.({ block: "nearest" }));
+  }
+
+  /** Puts the picture in the place of the page. asText is for a scene that the page cannot read, such as with the marks of a merge conflict. */
+  async finish(editor, asText = false) {
+    if (editor.closing) return;
+    const { cell } = editor;
+    const hadFocus = editor.node.contains(document.activeElement);
+    if (this.editor === editor) this.editor = null;
+    await editor.close();
+    if (cell.isDisposed) return;
+    const renderer = cell.renderer ?? cell._renderer;
+    // JupyterLab renders again only when the text has changed, and the picture is not in the text.
+    if (renderer) await renderer.renderModel(new MimeModel({ data: { "text/markdown": sourceOf(cell) } }));
+    const isOpenAgain = this.editor?.cell === cell;
+    editor.dispose();
+    if (cell.isDisposed || isOpenAgain) return;
+    cell.removeClass("jp-mod-sceneOpen");
+    if (asText) this.showText(cell);
+    else if (hadFocus && this.notebook.activeCell === cell) this.notebook.activate();
+  }
+
+  showText(cell) {
+    this.asText.add(cell);
+    cell.rendered = false;
+    if (this.notebook.activeCell === cell) this.notebook.mode = "edit";
+  }
+
+  /** Adds a cell below the active one and opens it. */
+  insert() {
+    const { notebook } = this;
+    const model = notebook.model;
+    if (!model || model.readOnly) return;
+    const index = notebook.activeCell ? notebook.activeCellIndex + 1 : model.cells.length;
+    model.sharedModel.insertCell(index, { cell_type: "markdown", source: kind.text.empty, metadata: {} });
+    notebook.deselectAll();
+    notebook.activeCellIndex = index;
+    const cell = notebook.widgets[index];
+    this.watchCell(cell);
+    return this.open(cell);
+  }
+}
+
+/** Adds the commands, and looks after every notebook that is opened. */
+export function start(app, tracker, themes, palette) {
+  const notebooks = new WeakMap();
+  const watch = (panel) => { if (!notebooks.has(panel)) notebooks.set(panel, new NotebookCells(app, panel, themes)); };
+  tracker.widgetAdded.connect((_, panel) => watch(panel));
+  tracker.forEach(watch);
+
+  const current = () => tracker.currentWidget;
+  const [insert, asText] = [`${kind.name}:insert`, `${kind.name}:edit-as-text`];
+  app.commands.addCommand(insert, {
+    label: kind.label,
+    caption: `Insert ${kind.article} ${kind.label} cell below`,
+    isEnabled: () => !!current() && !current().content.model?.readOnly,
+    execute: () => notebooks.get(current())?.insert(),
+  });
+  app.commands.addCommand(asText, {
+    label: `Edit ${kind.label} Cell as Text`,
+    isEnabled: () => !!current()?.content.activeCell && kind.text.isScene(sourceOf(current().content.activeCell)),
+    execute: async () => {
+      const cells = notebooks.get(current());
+      const cell = cells.notebook.activeCell;
+      if (cells.editor?.cell === cell) await cells.finish(cells.editor);
+      cells.showText(cell);
+    },
+  });
+  palette?.addItem({ command: insert, category: "Notebook Cell Operations" });
+  palette?.addItem({ command: asText, category: "Notebook Cell Operations" });
+}
