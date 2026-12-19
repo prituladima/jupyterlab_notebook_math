@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { usKey } from "../src/keys.js";
+import { usKey, isWrittenWithOption } from "../src/keys.js";
 
 test("characters get their place on a US keyboard", () => {
   assert.deepEqual(usKey("="), { code: "Equal", shift: false });
@@ -13,4 +13,12 @@ test("characters get their place on a US keyboard", () => {
   assert.deepEqual(usKey("x"), { code: "KeyX", shift: null });
   assert.deepEqual(usKey("ф"), { code: "", shift: null });
   assert.equal(usKey("Enter"), null);
+});
+
+test("Option writes characters on a Mac", () => {
+  const option = { key: "[", altKey: true, ctrlKey: false, metaKey: false };
+  assert.ok(isWrittenWithOption(option, true));
+  assert.ok(!isWrittenWithOption(option, false));
+  assert.ok(!isWrittenWithOption({ ...option, key: "ArrowLeft" }, true));
+  assert.ok(!isWrittenWithOption({ ...option, metaKey: true }, true));
 });

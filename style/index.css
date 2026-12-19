@@ -7,6 +7,12 @@
 .jp-SceneEditor iframe { display: block; width: 100%; border: 0; }
 .jp-SceneEditor.jp-mod-closing { pointer-events: none; }
 
+/* An animation is being made: only the line about it is seen. The page keeps its size, as it has to measure formulas. */
+.jp-SceneEditor.jp-mod-saving { position: absolute; right: 12px; bottom: 8px; z-index: 1; flex: none; width: auto; }
+.jp-SceneEditor.jp-mod-saving .jp-SceneEditor-bar { border: 0; padding: 4px 10px; font-variant-numeric: tabular-nums; }
+.jp-SceneEditor.jp-mod-saving button { display: none; }
+.jp-SceneEditor.jp-mod-saving iframe { position: absolute; top: 100%; width: 900px; }
+
 /* The page is in the place of the rendered cell, and the cell's own buttons would be over those of the page. */
 .jp-mod-sceneOpen .jp-MarkdownOutput, .jp-mod-sceneOpen .jp-InputArea-editor, .jp-mod-sceneOpen .jp-cell-toolbar { display: none !important; }
 
@@ -14,3 +20,10 @@
 .jp-mod-mathScene .jp-MarkdownOutput { background: var(--jp-layout-color0); isolation: isolate; }
 .jp-mod-mathScene .jp-MarkdownOutput img { mix-blend-mode: multiply; }
 [data-jp-theme-light="false"] .jp-mod-mathScene .jp-MarkdownOutput img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+
+/* Which plugin to use is for those who have none. Here the line says what to do, unless the notebook cannot be changed. */
+.jp-MarkdownOutput sub:has(> a[href^="https://github.com/prituladima/jetbrains_notebook_math"]) { display: none; }
+.jp-mod-mathCanOpen .jp-MarkdownOutput sub:has(> a[href^="https://github.com/prituladima/jetbrains_notebook_math"]) { display: inline-block; position: static; font-size: 0; line-height: 1.6; cursor: pointer; }
+.jp-mod-mathCanOpen .jp-MarkdownOutput sub:has(> a[href^="https://github.com/prituladima/jetbrains_notebook_math"]) > a { pointer-events: none; }
+.jp-mod-mathCanOpen .jp-MarkdownOutput sub:has(> a[href^="https://github.com/prituladima/jetbrains_notebook_math"])::after, .jp-mod-mathCanOpen .jp-MarkdownOutput:empty::after { content: "Click to activate"; color: var(--jp-ui-font-color2); font-size: var(--jp-ui-font-size1); }
+.jp-mod-mathCanOpen .jp-MarkdownOutput:empty, .jp-mod-mathCanOpen .jp-MarkdownOutput img[alt="Math"] { cursor: pointer; }

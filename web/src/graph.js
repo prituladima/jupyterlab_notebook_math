@@ -35,6 +35,7 @@ export class Graph {
     this.quality = 1.5;
     this.resize = new ResizeObserver(() => this.draw());
     this.resize.observe(element);
+    this.watchRatio();
     this.overlay.addEventListener("pointerdown", (event) => this.down(event));
     this.overlay.addEventListener("pointermove", (event) => this.move(event));
     this.overlay.addEventListener("pointerup", () => this.up());
@@ -44,8 +45,20 @@ export class Graph {
     this.overlay.addEventListener("dblclick", (event) => { if (!this.is3d) this.zoom(0.5, event.offsetX, event.offsetY); });
   }
 
+  /** Draws again when the window moves to a screen with other pixels, such as from a Retina screen to a monitor. */
+  watchRatio() {
+    this.ratio?.removeEventListener("change", this.ratioChanged);
+    this.ratio = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.ratioChanged = () => {
+      this.watchRatio();
+      this.draw();
+    };
+    this.ratio.addEventListener("change", this.ratioChanged);
+  }
+
   dispose() {
     this.resize.disconnect();
+    this.ratio.removeEventListener("change", this.ratioChanged);
     this.dropGpu();
     cancelAnimationFrame(this.pending);
     this.stopTurning();
@@ -157,20 +170,21 @@ export class Graph {
     }
     if (this.card) return this.card;
     const canvas = document.createElement("canvas");
-    const failed = (error) => {
-      console.error("Drawing with the processor, as the graphics card failed", error?.message ?? "");
-      this.gpuFailed = true;
-      this.dropGpu();
-      this.draw();
-    };
     try {
-      this.card = new Gpu(canvas, () => { if (this.card) failed(); });
+      this.card = new Gpu(canvas, () => { if (this.card) this.gpuHasFailed(); });
       this.overlay.before(canvas);
     }
     catch (error) {
-      failed(error);
+      this.gpuHasFailed(error);
     }
     return this.card ?? null;
+  }
+
+  gpuHasFailed(error) {
+    console.error("Drawing with the processor, as the graphics card failed", error?.message ?? "");
+    this.gpuFailed = true;
+    this.dropGpu();
+    this.draw();
   }
 
   dropGpu() {
@@ -206,7 +220,12 @@ export class Graph {
     const options = { ...this.scene, isDark: document.body.classList.contains("dark") };
     if (gpu) {
       this.space ??= buildScene(this.items, this.view);
-      gpu.draw(width, height, ratio, this.view, this.space, options);
+      try {
+        gpu.draw(width, height, ratio, this.view, this.space, options);
+      }
+      catch (error) {
+        return this.gpuHasFailed(error);
+      }
       this.notable = [];
     }
     else if (this.is3d) {

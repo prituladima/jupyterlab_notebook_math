@@ -11,7 +11,7 @@ import { EXAMPLES as FUNCTION_EXAMPLES } from "./examples.js";
 import { Graph } from "./graph.js";
 import { matrixLatex, withMatrices } from "./latex.js";
 import { isSeeThrough, isSurface } from "./plot3d.js";
-import { COLORS, documentLatex, evaluateScene, rangeOf, rowLatex, valueSuffix } from "./scene.js";
+import { COLORS, documentLatex, evaluateScene, PLAY_MS, rangeOf, rowLatex, sliderRange, valueSuffix, withNumber } from "./scene.js";
 
 MathfieldElement.fontsDirectory = "/fonts";
 
@@ -362,7 +362,7 @@ export class Editor {
   }
 
   noteRow(row) {
-    const view = { stop() {} };
+    const view = { stop() {}, pause() {} };
     const resize = () => {
       field.style.height = "0";
       field.style.height = `${field.scrollHeight}px`;
@@ -443,17 +443,27 @@ export class Editor {
       if (this.rows[to]) this.focusRow(to);
     });
     field.value = row.latex;
-    view.stop = () => {
+    view.pause = () => {
       cancelAnimationFrame(view.playing);
       view.playing = 0;
       view.playButton?.replaceChildren("▶");
+    };
+    view.stop = () => {
+      view.pause();
+      delete row.playing;
     };
     view.row = row;
     return view;
   }
 
+  /** Until the rows are built again: sliders that are playing go on then. */
   stopAll() {
-    for (const view of this.rows) view.stop();
+    for (const view of this.rows) view.pause();
+  }
+
+  /** The scene to store. A slider that is playing has the number it was started with: otherwise only looking would change the notebook. */
+  get stored() {
+    return { ...this.scene, rows: this.scene.rows.map((row, i) => row.playing && this.rows[i]?.startedAt ? { ...row, latex: this.rows[i].startedAt } : row) };
   }
 
   // ---- results -----------------------------------------------------------------------------------------
@@ -562,13 +572,13 @@ export class Editor {
       else if (kind === "empty") view.extra.append(el("div", { class: "offer" }, "a number, (1, 2), [1, 2, 3], or a ", el("button", { class: "chip opens", onpointerdown: keepFocus, onclick: (event) => this.pickMatrix(event.currentTarget) }, "▦ matrix")));
       else if (kind === "number") view.extra.append(el("div", { class: "offer" }, this.chip("add slider", () => {
         delete row.fixed;
-        row.slider = this.sliderRange(row, Number(row.latex.split("=")[1]));
+        row.slider = sliderRange(row, Number(row.latex.split("=")[1]));
         this.refresh();
         this.changed();
       })));
     }
     if (view.slider && !view.slider.held) {
-      const { min, max, step } = this.sliderRange(row, result.slider);
+      const { min, max, step } = sliderRange(row, result.slider);
       Object.assign(view.slider, { min, max, step: step || (max - min) / 1000 });
       view.slider.value = result.slider;
     }
@@ -669,11 +679,6 @@ export class Editor {
     this.placePopup(button);
   }
 
-  sliderRange(row, value) {
-    const { min = Math.min(-10, value), max = Math.max(10, value), step = 0 } = row.slider ?? {};
-    return { min: Math.min(min, value), max: Math.max(max, value), step };
-  }
-
   /** A small field for a number, see readNumber. With a placeholder it can be empty, then the number is undefined. */
   numberInput(value, onInput, placeholder = "") {
     const show = (v) => v === undefined ? "" : partOfPi(v) ? piLabel(...partOfPi(v)) : String(Number(v.toPrecision(8)));
@@ -693,11 +698,11 @@ export class Editor {
   addSlider(view, row) {
     const value = () => this.results[this.indexOf(view)].slider;
     const setLimit = (name) => (v) => {
-      row.slider = { ...this.sliderRange(row, value()), [name]: v };
+      row.slider = { ...sliderRange(row, value()), [name]: v };
       this.refresh();
       this.changed();
     };
-    const { min, max } = this.sliderRange(row, value());
+    const { min, max } = sliderRange(row, value());
     const slider = el("input", { type: "range", tabIndex: -1 });
     slider.addEventListener("input", () => {
       view.stop();
@@ -716,20 +721,13 @@ export class Editor {
         this.refresh();
         this.changed();
       } }, "×")));
+    if (row.playing) this.animate(view);
   }
 
   /** Changes the number in "a = 1" or "P = ...". */
   setNumber(view, v) {
-    const { row } = view;
-    const { min, max } = this.sliderRange(row, v);
-    const digits = Math.max(0, 2 - Math.floor(Math.log10(max - min)) + 1);
-    this.setRight(view, String(Number(v.toFixed(Math.min(15, digits)))));
-  }
-
-  setRight(view, latex) {
     const { row, field } = view;
-    const equals = row.latex.indexOf("=");
-    row.latex = row.latex.slice(0, equals + 1) + latex;
+    row.latex = withNumber(row, v);
     field.setValue(row.latex, { silenceNotifications: true });
     this.refresh();
   }
@@ -740,15 +738,22 @@ export class Editor {
       this.changed();
       return;
     }
+    view.row.playing = true;
+    this.animate(view);
+    this.changed({ step: false });
+  }
+
+  animate(view) {
     const { row } = view;
+    view.startedAt = row.latex;
     let last = performance.now();
     let direction = 1;
     view.playButton.replaceChildren("❚❚");
     const frame = (now) => {
       const i = this.indexOf(view);
       if (i < 0 || this.results[i].slider === undefined) return view.stop();
-      const { min, max } = this.sliderRange(row, this.results[i].slider);
-      let v = this.results[i].slider + direction * (max - min) * Math.min(0.1, (now - last) / 4000);
+      const { min, max } = sliderRange(row, this.results[i].slider);
+      let v = this.results[i].slider + direction * (max - min) * Math.min(0.1, 2 * (now - last) / PLAY_MS);
       last = now;
       if (v >= max) [v, direction] = [max, -1];
       if (v <= min) [v, direction] = [min, 1];

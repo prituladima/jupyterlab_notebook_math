@@ -19,6 +19,11 @@ export function usKey(key) {
   return { code: SHIFTED[key] ?? "", shift: SHIFTED[key] ? true : null };
 }
 
+const isMac = /^Mac/.test(globalThis.navigator?.platform ?? "");
+
+/** On a Mac, Option writes characters, such as "[" and "|" on a German keyboard; for MathLive it would be a shortcut. */
+export const isWrittenWithOption = (event, mac = isMac) => mac && event.altKey && !event.ctrlKey && !event.metaKey && event.key.length === 1;
+
 function correct(event) {
   const set = (name, value) => Object.defineProperty(event, name, { value });
   const us = usKey(event.key);
@@ -31,6 +36,7 @@ function correct(event) {
     set("altKey", false);
     set("ctrlKey", false);
   }
+  if (isWrittenWithOption(event)) set("altKey", false);
   if (us.shift !== null && !event.ctrlKey && !event.metaKey && !event.altKey) set("shiftKey", us.shift);
 }
 

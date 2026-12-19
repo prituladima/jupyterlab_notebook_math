@@ -5,7 +5,7 @@
 //   {mode: "2d"|"3d"|"none"|null, rows, view, view3, degrees, complex, polar, grid, axes}; mode is null until the
 // user has chosen, and polar is for the lines of the grid
 // A row is {type: "math", latex, color, hidden, slider: {min, max, step}, fixed, ranges: {t: [min, max], ...}}; fixed is for
-// a number that has no slider, seeThrough for surfaces, where undefined leaves it to the kind of surface,
+// a number that has no slider, playing for one whose slider moves on its own, seeThrough for surfaces, where undefined leaves it to the kind of surface,
 // or {type: "note", text}.
 import { analyze } from "./engine.js";
 import { DEFAULT_VIEW as DEFAULT_PLANE } from "./plot2d.js";
@@ -59,6 +59,45 @@ export function evaluateScene(scene, selected = -1) {
   return { results, items };
 }
 
+/** From where to where a slider goes; value is where it is. */
+export function sliderRange(row, value) {
+  const { min = Math.min(-10, value), max = Math.max(10, value), step = 0 } = row.slider ?? {};
+  return { min: Math.min(min, value), max: Math.max(max, value), step };
+}
+
+/** "a=1" with another number, which has as many digits as are useful for that slider. */
+export function withNumber(row, v) {
+  const { min, max } = sliderRange(row, v);
+  const digits = Math.max(0, 2 - Math.floor(Math.log10(max - min)) + 1);
+  return row.latex.slice(0, row.latex.indexOf("=") + 1) + String(Number(v.toFixed(Math.min(15, digits))));
+}
+
+/** How long a playing slider takes to the other end and back. */
+export const PLAY_MS = 8000;
+
+/** The sliders that are playing: {row, min, max, phase}; phase is 0 at the lower end, 1/2 at the upper one and 1 at the lower one again. */
+export function phasesOf(scene) {
+  if (!scene.rows.some((row) => row.playing)) return [];
+  const { results } = evaluateScene(scene);
+  return scene.rows.flatMap((row, i) => {
+    const value = results[i]?.slider;
+    if (!row.playing || value === undefined) return [];
+    const { min, max } = sliderRange(row, value);
+    return max > min ? [{ row: i, min, max, phase: (value - min) / (max - min) / 2 }] : [];
+  });
+}
+
+/** The scene at a time from 0 to 1 after its sliders were started together. */
+export function sceneAt(scene, phases, time) {
+  const rows = [...scene.rows];
+  for (const { row, min, max, phase } of phases) {
+    const at = (phase + time) % 1;
+    const way = Math.min(at, 1 - at) * 2;
+    rows[row] = { ...rows[row], latex: withNumber(rows[row], min + (max - min) * Math.round(way * 1e6) / 1e6) };
+  }
+  return { ...scene, rows };
+}
+
 /**
  * Everything as LaTeX to paste into a document with amsmath and amssymb. Values are included where the formula asks for them
  * with an equals sign at its end.
@@ -79,9 +118,9 @@ export function rowLatex(row, result) {
 const TEXT = { "\\": "\\textbackslash{}", "^": "\\textasciicircum{}", "~": "\\textasciitilde{}" };
 const escapeText = (text) => text.replace(/[\\^~&%$#_{}]/g, (c) => TEXT[c] ?? `\\${c}`);
 
-/** What other notebook viewers show for a scene without a graph: formulas they typeset themselves. Null with a graph. */
+/** What other notebook viewers show for a scene without a graph: formulas they typeset themselves. Null for the picture, of a graph or an animation. */
 export function markdownOf(scene, results) {
-  if (scene.mode !== "none") return null;
+  if (scene.mode !== "none" || phasesOf(scene).length) return null;
   return scene.rows.map((row, i) => {
     if (row.type === "note") return row.text.trim().replace(/([\\`*_[\]<>$#])/g, "\\$1").replace(/\n/g, "  \n");
     const latex = row.latex.trim();

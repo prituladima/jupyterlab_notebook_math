@@ -74,6 +74,7 @@ export function writeScene(scene, defaults) {
     if (row.color) lines.push(`  color: ${row.color}`);
     if (row.hidden) lines.push("  hidden: yes");
     if (row.fixed) lines.push("  fixed: yes");
+    if (row.playing) lines.push("  playing: yes");
     if (row.seeThrough !== undefined) lines.push(`  transparent: ${yes(row.seeThrough)}`);
     if (row.slider) {
       const { min, max, step } = row.slider;
@@ -120,6 +121,7 @@ export function readScene(text, defaults) {
     if (key === "color") row.color = value;
     else if (key === "hidden") row.hidden = readYes(value);
     else if (key === "fixed") row.fixed = readYes(value);
+    else if (key === "playing") row.playing = readYes(value);
     else if (key === "transparent") row.seeThrough = readYes(value);
     else if (key === "slider") {
       const [limits, step] = value.split(" step ");

@@ -12,8 +12,7 @@ const SCENE = 'mode: 2d\nformula: y=x^2';
 
 test("a cell as the IDE plugin writes it", async () => {
   const cell = text.withScene(text.empty, SCENE);
-  const plugin = kind.name === "jupyterlab-notebook-math" ? "jetbrains_notebook_math_WYSIWYG" : kind.name.replaceAll("-", "_").replace("jupyterlab", "jetbrains");
-  assert.ok(cell.startsWith(`${text.empty.replace(" -->", "")}\n${SCENE}\n-->\n${kind.picture}\n\n<sub>Use the [${plugin}](https://github.com/prituladima/${plugin}) plugin`), cell);
+  assert.ok(cell.startsWith(`${text.empty.replace(" -->", "")}\n${SCENE}\n-->\n${kind.picture}\n\n<sub>Use the [JetBrains](https://github.com/prituladima/jetbrains_notebook_math_WYSIWYG) or [JupyterLab](https://github.com/prituladima/jupyterlab_notebook_math) plugin`), cell);
   assert.ok(cell.endsWith("plugin to edit this math. It is free and open source.</sub>"));
   assert.equal(await text.sceneIn(cell), SCENE);
   assert.equal(text.withScene(cell, SCENE), cell);
@@ -54,4 +53,11 @@ test("formulas without a graph", () => {
   assert.ok(cell.includes("-->\n$$x$$\n\n\\# no cell marker\n\n<sub>"));
   assert.ok(!cell.includes(kind.picture));
   assert.ok(text.withScene(cell, "mode: 2d\nformula: x").includes(`-->\n${kind.picture}\n\n<sub>`));
+});
+
+test("the line of older versions is replaced", async () => {
+  const cell = text.withScene(text.empty, SCENE);
+  const old = cell.replace(/<sub>.*/, "<sub>Use the [jetbrains_notebook_math_WYSIWYG](https://github.com/prituladima/jetbrains_notebook_math_WYSIWYG) plugin to edit this math. It is free and open source.</sub>\n\nMy text");
+  assert.ok(old.includes("[jetbrains_notebook_math_WYSIWYG]"));
+  assert.equal(text.withScene(old, await text.sceneIn(old)), `${cell}\n\nMy text`);
 });

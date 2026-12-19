@@ -10,9 +10,9 @@ const HEADER = 8;
 /** Length, name and checksum around the data of a part. */
 const AROUND = 12;
 
-const toBytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+export const toBytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
-function toBase64(bytes) {
+export function toBase64(bytes) {
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(text);

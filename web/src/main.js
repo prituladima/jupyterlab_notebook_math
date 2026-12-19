@@ -7,7 +7,9 @@
 //   {type: "ready"}                                the page has loaded
 //   {type: "changed", id, scene, empty, markdown}  the scene was edited; scene is the text to store, markdown what other
 //                                                  notebook viewers show, null for the picture
-//   {type: "picture", id, png}                     Base64 PNG of the scene, null when it is empty
+//   {type: "picture", id, png, more}               Base64 PNG of the scene, null when it is empty; with more, an animation
+//                                                  will follow, a GIF in png, when the scene is not open any more
+//   {type: "progress", id, text}                   what the page is doing for a scene that is closed, null when it is done
 //   {type: "height", id, height}                   the height the editor needs, null when it fills what it gets
 //   {type: "done", id}                             the user finished with the keyboard
 //   {type: "broken", id, problem}                  the text of the scene cannot be read, so nothing was opened
@@ -16,8 +18,8 @@
 import "./style.css";
 import { Editor } from "./editor.js";
 import { correctKeys } from "./keys.js";
-import { renderPicture } from "./picture.js";
-import { evaluateScene, isEmpty, markdownOf, parseScene, storeScene } from "./scene.js";
+import { renderAnimation, renderPicture } from "./picture.js";
+import { evaluateScene, isEmpty, markdownOf, parseScene, phasesOf, storeScene } from "./scene.js";
 
 const SAVE_DELAY_MS = 250;
 /** Drawing the picture takes longer than storing the text: it waits until the user has paused. */
@@ -31,11 +33,52 @@ const root = document.getElementById("root");
 /** The user's settings for all scenes, see Editor. */
 const options = window.ideOptions ?? {};
 
-/** The open scene: {id, editor, timer, saved, height}, or null. */
+/** The open scene: {id, editor, timer, saved, height, animationDue}, or null. animationDue is the text of a scene with a playing slider. */
 let open = null;
 
-function sendPicture(id, scene) {
-  renderPicture(scene).then((png) => send({ type: "picture", id, png }), (error) => console.error("Cannot draw the picture", error));
+/** The animations that are being made, by the id of the scene: {text, isCancelled}. */
+const animations = new Map();
+
+async function sendPicture(id, text) {
+  const scene = parseScene(text);
+  const isPlaying = !isEmpty(scene) && phasesOf(scene).length > 0;
+  if (open?.id === id) open.animationDue = isPlaying ? text : null;
+  const later = isPlaying && open?.id !== id ? sendAnimation(id, text) : null;
+  try {
+    send({ type: "picture", id, png: await renderPicture(scene), more: isPlaying });
+  }
+  catch (error) {
+    console.error("Cannot draw the picture", error);
+  }
+  await later;
+}
+
+/** Takes some seconds, in which the user can go on. */
+async function sendAnimation(id, text) {
+  cancelAnimation(id);
+  const job = { text, isCancelled: false };
+  animations.set(id, job);
+  const tell = (part) => send({ type: "progress", id, text: `Saving the animation as GIF… ${Math.floor(100 * part)}%` });
+  try {
+    tell(0);
+    const gif = await renderAnimation(parseScene(text), { onProgress: (part) => { if (!job.isCancelled) tell(part); }, isCancelled: () => job.isCancelled });
+    if (gif && !job.isCancelled) send({ type: "picture", id, png: gif });
+  }
+  catch (error) {
+    console.error("Cannot make the animation", error);
+  }
+  if (job.isCancelled) return;
+  animations.delete(id);
+  send({ type: "progress", id, text: null });
+}
+
+/** Returns the text of the scene whose animation is not finished, or null. */
+function cancelAnimation(id) {
+  const job = animations.get(id);
+  if (!job) return null;
+  job.isCancelled = true;
+  animations.delete(id);
+  return job.text;
 }
 
 /** The picture that is still to be drawn: {id, text, timer}, or null. */
@@ -46,7 +89,7 @@ function drawDuePicture() {
   const { id, text, timer } = duePicture;
   clearTimeout(timer);
   duePicture = null;
-  sendPicture(id, parseScene(text));
+  sendPicture(id, text);
 }
 
 function waitWithPicture(id, text) {
@@ -67,7 +110,7 @@ function saveWhenAtRest() {
 function save() {
   if (!open) return;
   clearTimeout(open.timer);
-  const { id, editor: { scene } } = open;
+  const { id, editor: { stored: scene } } = open;
   const text = storeScene(scene);
   if (text === open.saved) return;
   open.saved = text;
@@ -81,9 +124,11 @@ function close() {
   open.editor.stopAll();
   open.editor.flush();
   save();
-  drawDuePicture();
-  open.editor.dispose();
+  const { id, editor, animationDue } = open;
   open = null;
+  editor.dispose();
+  if (duePicture) drawDuePicture();
+  else if (animationDue) sendAnimation(id, animationDue);
 }
 
 /** Colours are as in a light theme; style.css turns them into the IDE's. background is the IDE's, as #rrggbb. */
@@ -104,7 +149,8 @@ window.math = {
       send({ type: "broken", id, problem: String(error.message) });
       return;
     }
-    const state = { id, editor: null, timer: 0, saved: storeScene(scene), height: undefined };
+    const unfinished = cancelAnimation(id);
+    const state = { id, editor: null, timer: 0, saved: storeScene(scene), height: undefined, animationDue: unfinished === text ? text : null };
     open = state;
     state.editor = new Editor(root, scene, {
       onChange() {
@@ -126,12 +172,7 @@ window.math = {
   close,
   setTheme,
   picture(id, text) {
-    try {
-      sendPicture(id, parseScene(text));
-    }
-    catch (error) {
-      console.error("Cannot read the scene", error.message);
-    }
+    sendPicture(id, text).catch((error) => console.error("Cannot read the scene", error.message));
   },
 };
 

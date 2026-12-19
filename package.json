@@ -1,6 +1,6 @@
 {
   "name": "jupyterlab-notebook-math",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Formulas that look like formulas while you type them, with 2D and 3D graphs, in the cells of a Jupyter notebook",
   "license": "MIT",
   "author": "Dmytro Prytula",
