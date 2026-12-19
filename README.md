@@ -21,19 +21,35 @@ The cells are the same as those of [jetbrains_notebook_math_WYSIWYG](https://git
 IntelliJ IDEA and other JetBrains IDEs: a notebook can be edited with both.
 
 ## How to install
-With the `.whl` file of a [release](https://github.com/prituladima/jupyterlab_notebook_math/releases), in the environment that has JupyterLab:
+In the `environment.yml` of a conda environment:
+
+```yaml
+name: notebooks
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - jupyterlab>=4.2
+  - nodejs>=20        # builds the extension
+  - git
+  - pip
+  - pip:
+      - git+https://github.com/prituladima/jupyterlab_notebook_math
+```
 
 ```
-pip install https://github.com/prituladima/jupyterlab_notebook_math/releases/download/v0.1.0/jupyterlab_notebook_math-0.1.0-py3-none-any.whl
+conda env create -f environment.yml
+conda activate notebooks
+jupyter lab
 ```
 
-From the sources, which needs Node.js 20 or newer:
+Or in an environment that has JupyterLab, Node.js 20 or newer, and Git:
 
 ```
 pip install git+https://github.com/prituladima/jupyterlab_notebook_math
 ```
 
-Then restart JupyterLab. `pip uninstall jupyterlab-notebook-math` removes it; the notebooks stay readable.
+`pip uninstall jupyterlab-notebook-math` removes it; the notebooks stay readable.
 
 ## How it is stored
 A cell is a Markdown cell with
@@ -52,8 +68,8 @@ python -m build --wheel      # makes dist/jupyterlab_notebook_math-0.1.0-py3-non
 ```
 
 - `src/` is the extension; `src/kind.js` has what is special about Math, the rest is the same in all three extensions.
-- `web/` is the editor, a page in an iframe. It is developed in jetbrains_notebook_math_WYSIWYG: `npm run sync-web` copies it from
-  a folder beside this one.
+- `web/` is the editor, a page in an iframe. It is developed in
+  [jetbrains_notebook_math_WYSIWYG](https://github.com/prituladima/jetbrains_notebook_math_WYSIWYG): `npm run sync-web` copies it from there.
 - After a change delete `jupyterlab_notebook_math/labextension`, or run `npm run build`, before making the `.whl`: it is not built again
   when it is there.
 
