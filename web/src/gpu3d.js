@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Draws space with the graphics card (WebGL 2): the same as raster3d.js does, from what compose() in plot3d.js returns.
+import { colorInDark, hasColor, turnedAround } from "./dark.js";
 import { CAMERA, compose, drawText } from "./plot3d.js";
 
 const NEAR = 2;
@@ -9,6 +10,12 @@ const FAR = 14;
 const TEXT_HEIGHT = 64;
 
 const DEPTH = `float depthOf(float distance) { return (${FAR + NEAR}.0 - ${2 * FAR * NEAR}.0 / distance) / ${FAR - NEAR}.0; }`;
+
+/** See dark.js. */
+const TURNED = `vec3 turnedAround(vec3 c) {
+    c = 1.0 - c;
+    return clamp(vec3(dot(c, vec3(-0.574, 1.43, 0.144)), dot(c, vec3(0.426, 0.43, 0.144)), dot(c, vec3(0.426, 1.43, -0.856))), 0.0, 1.0);
+  }`;
 
 const MESH_VERTEX = `#version 300 es
   in vec3 position; in vec3 normal; in float inside;
@@ -28,14 +35,16 @@ const MESH_VERTEX = `#version 300 es
 const MESH_FRAGMENT = `#version 300 es
   precision highp float;
   in vec3 place; in vec3 facing; in float within;
-  uniform vec4 color; uniform bool anywhere;
+  uniform vec4 color; uniform bool anywhere; uniform bool isDark;
   out vec4 result;
+  ${TURNED}
   void main() {
     if (!anywhere && (any(greaterThan(abs(place), vec3(1.0002))) || within < 0.0)) discard;
     vec3 n = normalize(facing);
     if (n.z < 0.0) n = -n;
-    float light = 0.62 + 0.45 * max(0.0, dot(n, vec3(-0.35, 0.55, 0.76)));
-    result = vec4(min(color.rgb * light, 1.0), color.a);
+    float light = clamp(dot(n, vec3(-0.35, 0.55, 0.76)), 0.0, 1.0);
+    vec3 shaded = min(color.rgb * (0.62 + 0.36 * light + 0.07 * pow(light, 24.0)), 1.0);  // brightness() in raster3d.js
+    result = vec4(isDark ? turnedAround(shaded) : shaded, color.a);
   }`;
 const FLAT_VERTEX = `#version 300 es
   in vec3 spot; in vec2 at; in vec3 tint;  // spot: x and y from -1 to 1, and 1 / distance
@@ -50,14 +59,16 @@ const FLAT_VERTEX = `#version 300 es
 const FLAT_FRAGMENT = `#version 300 es
   precision highp float;
   in vec2 uv; in vec3 ink;
-  uniform int kind; uniform float least; uniform sampler2D written;  // 0: line, 1: ball, 2: text
+  uniform int kind; uniform float least; uniform bool isDark; uniform sampler2D written;  // 0: line, 1: ball, 2: text
   out vec4 result;
+  ${TURNED}
   void main() {
     float alpha = 1.0; vec3 color = ink;
     if (kind == 1) {
       float r = length(uv);
       alpha = clamp((1.0 - r) / fwidth(r) + 0.5, 0.0, 1.0);
       color = clamp(ink * (1.1 - 0.45 * dot(uv + 0.4, uv + 0.4)), 0.0, 1.0);
+      if (isDark) color = turnedAround(color);
     }
     if (kind == 2) alpha = texture(written, uv).a;
     if (alpha < least) discard;
@@ -244,10 +255,11 @@ export class Gpu {
       gl.useProgram(this.meshProgram.program);
       gl.uniform4f(uniforms.turn, camera.sinTurn, camera.cosTurn, camera.sinTilt, camera.cosTilt);
       gl.uniform3f(uniforms.zoom, 2 * camera.zoom / width, 2 * camera.zoom / height, 0);
+      gl.uniform1i(uniforms.isDark, options.isDark ? 1 : 0);
     };
     const drawMesh = (mesh, alpha) => {
       const { array, count } = this.upload(mesh);
-      gl.uniform4f(uniforms.color, ...mesh.color.map((v) => v / 255), alpha);
+      gl.uniform4f(uniforms.color, ...(options.isDark ? colorInDark(mesh.color) : mesh.color).map((v) => v / 255), alpha);
       gl.uniform1i(uniforms.anywhere, mesh.anywhere ? 1 : 0);
       gl.bindVertexArray(array);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
@@ -257,7 +269,7 @@ export class Gpu {
 
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
-    this.drawFlat(frame);
+    this.drawFlat(frame, !!options.isDark);
 
     // Of each see-through item only what is the closest: first its depths, then its colours where the depth is the same.
     for (const { meshes, opacity } of frame.layers) {
@@ -286,14 +298,15 @@ export class Gpu {
   }
 
   /** Lines, balls and texts: pieces of paper that were put in their places by compose(). */
-  drawFlat({ width, height, lines, balls, texts }) {
+  drawFlat({ width, height, lines, balls, texts }, isDark) {
     const { gl } = this;
     const { program, uniforms } = this.flatProgram;
     const data = [];
     const vertex = ([x, y, closeness], u, v, rgb) => data.push(2 * x / width - 1, 1 - 2 * y / height, closeness, u, v, rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
     const quad = (corners, rgb, places) => { for (const k of [0, 1, 2, 0, 2, 3]) vertex(corners[k], ...places[k], rgb); };
     const square = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    for (const { points, radius, rgb } of lines) {
+    for (const { points, radius, rgb: plain } of lines) {
+      const rgb = isDark && hasColor(plain) ? turnedAround(plain) : plain;
       for (let i = 1; i < points.length; i++) {
         const [a, b] = [points[i - 1], points[i]];
         const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -305,7 +318,8 @@ export class Gpu {
       }
     }
     const lineCount = data.length / 8;
-    for (const { p: [x, y, closeness], radius, rgb } of balls) {
+    for (const { p: [x, y, closeness], radius, rgb: plain } of balls) {
+      const rgb = isDark ? colorInDark(plain) : plain;  // the shader turns it around, after it has shaded it
       const r = radius + 1;
       const s = r / radius;
       quad(square.map(([u, v]) => [x + u * r, y + v * r, closeness]), rgb, square.map(([u, v]) => [u * s, v * s]));
@@ -314,6 +328,7 @@ export class Gpu {
     for (const { corners, rgb } of texts) quad(corners, rgb, [[0, 0], [1, 0], [1, 1], [0, 1]]);
 
     gl.useProgram(program);
+    gl.uniform1i(uniforms.isDark, isDark ? 1 : 0);
     gl.bindVertexArray(this.flat);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.flatBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STREAM_DRAW);

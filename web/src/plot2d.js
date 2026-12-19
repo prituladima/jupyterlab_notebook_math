@@ -458,12 +458,49 @@ function isBorder(test, [x0, y0, x1, y1], frame) {
   return test(frame.x(x + nx), frame.y(y + ny)) || test(frame.x(x - nx), frame.y(y - ny));
 }
 
+/** The color of v in a heatmap: white for 0, the color of the formula for the largest number, and the opposite one for negative ones. */
+function heatColor(v, largest, [r, g, b]) {
+  const strength = largest ? Math.min(1, Math.abs(v) / largest) : 0;
+  const full = v >= 0 ? [r, g, b] : r > b ? [47, 111, 183] : [208, 67, 59];
+  return full.map((c) => Math.round(255 + (c - 255) * strength));
+}
+
+/** A square for each number, the first row at the top; the numbers are written in them when there is room. */
+function drawHeatmap(ctx, { rows, columns, at: [left0, bottom0], values }, color, frame) {
+  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  const largest = Math.max(...values.filter(Number.isFinite).map(Math.abs), 0);
+  const [width, height] = [frame.sx, frame.sy];
+  const size = Math.min(width / 3.4, height / 2.2, 15);
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `${size}px system-ui, sans-serif`;
+  values.forEach((v, k) => {
+    const [i, j] = [Math.floor(k / columns), k % columns];
+    const [x0, x1] = [frame.px(left0 + j), frame.px(left0 + j + 1)];
+    const [y0, y1] = [frame.py(bottom0 + rows - i), frame.py(bottom0 + rows - i - 1)];
+    if (![x0, x1, y0, y1].every(Number.isFinite) || x1 < 0 || x0 > frame.width || y1 < 0 || y0 > frame.height) return;
+    const shade = Number.isFinite(v) ? heatColor(v, largest, rgb) : [230, 230, 230];
+    ctx.fillStyle = `rgb(${shade})`;
+    ctx.fillRect(x0, y0, x1 - x0 + 0.5, y1 - y0 + 0.5);  // no gaps between them
+    if (size < 8 || !Number.isFinite(v)) return;
+    ctx.fillStyle = shade[0] * 0.3 + shade[1] * 0.59 + shade[2] * 0.11 < 140 ? "#fff" : "#333";
+    ctx.fillText(Math.abs(v) >= 1000 ? v.toExponential(0) : String(Number(v.toPrecision(2))).replace("-", "−"), (x0 + x1) / 2, (y0 + y1) / 2);
+  });
+  ctx.strokeStyle = "#999";
+  ctx.lineWidth = 1;
+  const [left, top] = [frame.px(left0), frame.py(bottom0 + rows)];
+  ctx.strokeRect(left, top, frame.px(left0 + columns) - left, frame.py(bottom0) - top);
+  ctx.restore();
+}
+
 export function drawPlane(ctx, width, height, view, items, options = {}) {
   const frame = new Frame(view, width, height);
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, width, height);
   drawGrid(ctx, frame, options);
   for (const { color, plots } of items) {
+    for (const plot of plots) if (plot.type === "heatmap") drawHeatmap(ctx, plot, color, frame);
     for (const plot of plots) if (plot.type === "region") shade(ctx, plot.test, color, frame);
   }
   ctx.lineJoin = "round";
@@ -474,9 +511,25 @@ export function drawPlane(ctx, width, height, view, items, options = {}) {
     for (const plot of plots) {
       if (plot.type === "y" || plot.type === "x") strokePieces(ctx, sampleFunction(plot.f, frame, plot.type === "x"));
       else if (plot.type === "curve") strokePieces(ctx, sampleCurve(plot.x, plot.y, ranges[plot.params[0]], frame));
-      else if (plot.type === "vector") {
+      else if (plot.type === "path") {
+        const places = plot.points.map(([x, y]) => [frame.px(x), frame.py(y)]).filter((p) => p.every((v) => Math.abs(v) < 1e6));
+        ctx.lineWidth = LINE_WIDTH * 0.8;
+        if (places.length > 1) strokePieces(ctx, [places]);
+        ctx.lineWidth = selected ? LINE_WIDTH + 1 : LINE_WIDTH;
+        const isCrowded = places.length > 400 * plot.every;
+        places.forEach(([x, y], i) => {
+          if (i === places.length - 1) dot(ctx, x, y, color, 5);  // where it ends
+          else if (i % plot.every === 0 && !isCrowded) dot(ctx, x, y, color, 3);
+        });
+      }
+      else if (plot.type === "segment") {
+        const along = (axis) => (t) => plot.from[axis] + (plot.to[axis] - plot.from[axis]) * t;  // not straight on logarithmic axes
+        strokePieces(ctx, sampleCurve(along(0), along(1), [0, 1], frame));
+      }
+      else if (plot.type === "arrow") {
         const end = [frame.px(plot.to[0]), frame.py(plot.to[1])];  // 0 is infinitely far away on a logarithmic axis
-        if (end.every(Number.isFinite)) arrow(ctx, [frame.logX ? 0 : frame.px(0), frame.logY ? height : frame.py(0)], end, color);
+        const start = plot.from ? [frame.px(plot.from[0]), frame.py(plot.from[1])] : [frame.logX ? 0 : frame.px(0), frame.logY ? height : frame.py(0)];
+        if ([...start, ...end].every(Number.isFinite)) arrow(ctx, start, end, color);
       }
       else if (plot.type === "implicit") strokeSegments(ctx, contour(plot.f, frame));
       else if (plot.type === "region") for (const { f, strict } of plot.borders) strokeSegments(ctx, contour(f, frame).filter((segment) => isBorder(plot.test, segment, frame)), strict);
@@ -485,7 +538,8 @@ export function drawPlane(ctx, width, height, view, items, options = {}) {
   for (const { color, plots } of items) {
     for (const plot of plots) {
       if (plot.type !== "points") continue;
-      for (const [x, y] of plot.points) if (Number.isFinite(x + y)) dot(ctx, frame.px(x), frame.py(y), color);
+      const radius = plot.points.length > 100 ? 2.5 : 5;
+      for (const [x, y] of plot.points) if (Number.isFinite(x + y)) dot(ctx, frame.px(x), frame.py(y), color, radius);
     }
   }
   return frame;

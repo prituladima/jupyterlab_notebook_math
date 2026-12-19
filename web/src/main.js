@@ -20,6 +20,8 @@ import { renderPicture } from "./picture.js";
 import { evaluateScene, isEmpty, markdownOf, parseScene, storeScene } from "./scene.js";
 
 const SAVE_DELAY_MS = 250;
+/** Drawing the picture takes longer than storing the text: it waits until the user has paused. */
+const PICTURE_DELAY_MS = 700;
 
 correctKeys();
 
@@ -36,6 +38,32 @@ function sendPicture(id, scene) {
   renderPicture(scene).then((png) => send({ type: "picture", id, png }), (error) => console.error("Cannot draw the picture", error));
 }
 
+/** The picture that is still to be drawn: {id, text, timer}, or null. */
+let duePicture = null;
+
+function drawDuePicture() {
+  if (!duePicture) return;
+  const { id, text, timer } = duePicture;
+  clearTimeout(timer);
+  duePicture = null;
+  sendPicture(id, parseScene(text));
+}
+
+function waitWithPicture(id, text) {
+  clearTimeout(duePicture?.timer);
+  const draw = () => {
+    if (open?.editor?.isMoving) duePicture.timer = setTimeout(draw, PICTURE_DELAY_MS);
+    else drawDuePicture();
+  };
+  duePicture = { id, text, timer: setTimeout(draw, PICTURE_DELAY_MS) };
+}
+
+/** Stores the open scene; not while the graph is being moved, unless it is closed. */
+function saveWhenAtRest() {
+  if (open?.editor?.isMoving) open.timer = setTimeout(saveWhenAtRest, SAVE_DELAY_MS);
+  else save();
+}
+
 function save() {
   if (!open) return;
   clearTimeout(open.timer);
@@ -45,7 +73,7 @@ function save() {
   open.saved = text;
   const empty = scene.mode === null || isEmpty(scene);
   send({ type: "changed", id, scene: text, empty, markdown: empty ? null : markdownOf(scene, evaluateScene(scene).results) });
-  sendPicture(id, parseScene(text));
+  waitWithPicture(id, text);
 }
 
 function close() {
@@ -53,6 +81,7 @@ function close() {
   open.editor.stopAll();
   open.editor.flush();
   save();
+  drawDuePicture();
   open.editor.dispose();
   open = null;
 }
@@ -61,6 +90,7 @@ function close() {
 function setTheme({ dark, background }) {
   document.body.classList.toggle("dark", dark);
   document.documentElement.style.setProperty("--ide-background", background);
+  open?.editor.graph?.draw();
 }
 
 window.math = {
@@ -79,7 +109,7 @@ window.math = {
     state.editor = new Editor(root, scene, {
       onChange() {
         clearTimeout(state.timer);
-        state.timer = setTimeout(save, SAVE_DELAY_MS);
+        state.timer = setTimeout(saveWhenAtRest, SAVE_DELAY_MS);
       },
       onHeight(height) {
         if (height === state.height || open !== state) return;

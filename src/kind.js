@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Dmytro Prytula
 // SPDX-License-Identifier: MIT
 
+import { darkPictureIn } from "../web/src/png.js";
 import { cellText } from "./cell-text.js";
 
 const pictureName = "Math";
@@ -21,6 +22,9 @@ export const kind = {
   attachment: "math.png",
   picture,
   pictureName,
+  /** Pictures of 3D graphs have one for dark themes in them. */
+  darkPictureIn,
+  isOutdated: (png, scene) => scene.startsWith("mode: 3d") && (!png || !darkPictureIn(png)),
   text: cellText({
     start: "<!-- math-cell",
     isText: (scene) => scene.startsWith("mode: "),

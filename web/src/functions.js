@@ -177,6 +177,17 @@ function integrateFinite(f, a, b) {
   }
 }
 
+/** The p-norm of a column; p = 0 counts what is not 0. */
+export function norm(p, ...v) {
+  const sizes = v.map(Math.abs);
+  if (p === 2) return Math.hypot(...sizes);
+  if (p === Infinity) return Math.max(...sizes);
+  if (p === 0) return sizes.filter((size) => size !== 0).length;
+  if (!(p > 0)) return NaN;
+  const largest = Math.max(...sizes);
+  return largest === 0 ? 0 : largest * total(...sizes.map((size) => (size / largest) ** p)) ** (1 / p);
+}
+
 // ---- lists ---------------------------------------------------------------------------------------------
 
 export const total = (...a) => a.reduce((sum, v) => sum + v, 0);

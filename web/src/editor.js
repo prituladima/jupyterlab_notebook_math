@@ -3,63 +3,17 @@
 
 // The open scene: first the choice between 2D, 3D and no graph, then the rows with formulas and the graph beside them.
 import { MathfieldElement, convertLatexToMarkup } from "mathlive";
+import { correctTyping, moveBetweenLimits, newField, typeKey } from "./field.js";
 import { fromPlace, isLog, partOfPi, piLabel, readNumber, toPlace } from "./axes.js";
 import { nameToLatex, plainName } from "./engine.js";
 import { graphicsCard } from "./gpu3d.js";
+import { EXAMPLES as FUNCTION_EXAMPLES } from "./examples.js";
 import { Graph } from "./graph.js";
 import { matrixLatex, withMatrices } from "./latex.js";
 import { isSeeThrough, isSurface } from "./plot3d.js";
 import { COLORS, documentLatex, evaluateScene, rangeOf, rowLatex, valueSuffix } from "./scene.js";
 
 MathfieldElement.fontsDirectory = "/fonts";
-MathfieldElement.soundsDirectory = null;
-
-/** What becomes a symbol or a function while typing, besides what MathLive knows: sqrt, int, sum, infinity, pi, sin, ... */
-const NAMES = ["real", "imag", "conj", "det", "inv", "transpose", "trace", "rank", "rref", "eigenvalues", "identity", "dot", "cross", "norm", "total", "mean", "median", "stdev", "var", "length", "sort", "distance", "midpoint", "round", "mod", "gcd", "lcm",
-  "nCr", "nPr", "sign", "erf", "abs", "floor", "ceil", "arsinh", "arcosh", "artanh"];
-const SHORTCUTS = {
-  ...Object.fromEntries(NAMES.map((name) => [name, `\\operatorname{${name}}`])),
-  partial: "\\partial", "*": "\\cdot", inf: "\\infty", integral: "\\int_{#?}^{#?}", cbrt: "\\sqrt[3]{#?}", nthroot: "\\sqrt[#?]{#?}",
-  log: "\\log", "~": "\\sim", neq: "\\ne",
-  matrix: matrixLatex(2, 2), cases: "\\begin{cases}#? & #?\\\\ #? & #?\\end{cases}",
-};
-
-/** Leaves a power or an index that is a whole number, or the T of a transposed matrix: x^2+1 and a_1=3 need no arrow key. */
-function leaveScript(field) {
-  const { model } = field._mathfield;  // not public, but the version of MathLive is fixed
-  const atom = model.at(model.position);
-  const { parent, parentBranch } = atom;
-  if (parentBranch !== "superscript" && parentBranch !== "subscript") return;
-  if (["mop", "operator", "extensible-symbol"].includes(parent.type) && parent.branch("superscript") && parent.branch("subscript")) return;  // limits
-  const content = parent.branch(parentBranch).filter((other) => other.type !== "first");
-  if (content.at(-1) === atom && /^([-−]?\d+|T)$/.test(content.map((other) => other.value ?? "?").join(""))) field.executeCommand("moveAfterParent");
-}
-
-/**
- * Leaves d/dx once the variable is there: what is typed next is what the derivative is taken of. With a function above, as
- * in df/dx, or a power, only a sign ends the fraction.
- */
-function leaveDerivative(field, key) {
-  const { model } = field._mathfield;
-  const atom = model.at(model.position);
-  const { parent, parentBranch } = atom;
-  if (parent?.type !== "genfrac" || parentBranch !== "below") return;
-  const text = (branch) => parent.branch(branch).filter((other) => other.type !== "first").map((other) => other.command === "\\differentialD" ? "d" : other.value ?? "?").join("");
-  if (parent.branch("below").at(-1) !== atom) return;
-  const [top, bottom] = [text("above"), text("below")];
-  if (!/^([d∂].){1,3}$/u.test(bottom) || !/^[d∂]/u.test(top)) return;
-  const isSign = "+-=*<>,)~".includes(key);
-  if (isSign || /^[d∂]$/u.test(top) && /^[\p{L}\d(|[{\\]$/u.test(key)) field.executeCommand("moveAfterParent");
-}
-
-/** Up and down between the two limits of an integral or a sum. Returns whether the cursor is in one of them. */
-function moveBetweenLimits(field, key) {
-  const { model } = field._mathfield;
-  const { parent, parentBranch } = model.at(model.position);
-  const from = key === "ArrowUp" ? "subscript" : "superscript";
-  if (parentBranch !== from || !parent.branch(from === "subscript" ? "superscript" : "subscript")) return false;
-  return field.executeCommand("moveToOpposite");
-}
 
 function isInMatrix(field) {
   const { model } = field._mathfield;
@@ -69,9 +23,9 @@ function isInMatrix(field) {
 
 const HELP = [
   ["sqrt", "\\sqrt{x}"], ["/", "\\frac{a}{b}"], ["^  _", "x^2\\;\\;a_1"], ["int", "\\int_a^b x\\,dx"], ["sum  prod", "\\sum\\;\\;\\prod"],
-  ["inf", "\\infty"], ["pi  theta  alpha", "\\pi\\;\\;\\theta\\;\\;\\alpha"], ["nthroot", "\\sqrt[3]{x}"], ["| |", "\\left|x\\right|"],
+  ["inf", "\\infty"], ["pi  theta  alpha", "\\pi\\;\\;\\theta\\;\\;\\alpha"], ["nthroot", "\\sqrt[3]{x}"], ["| |", "\\left|x\\right|"], ["||v||_2", "\\Vert v\\Vert_2"], ["segment(a,b)", "\\overline{ab}"],
   ["<=  >=", "\\le\\;\\;\\ge"], ["d/dx", "\\frac{d}{dx}x^2"], ["partial/partialx", "\\frac{\\partial}{\\partial x}"], ["cases", "\\begin{cases}a & x<0\\\\b & x\\ge0\\end{cases}"],
-  ["[[1,2],[3,4]]", "\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}"], ["inv(A)", "\\text{inverse}"], ["transpose(A)", "\\text{rows} \\leftrightarrow \\text{columns}"], ["det  rank  rref", "\\det A"],
+  ["[[1,2],[3,4]]", "\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}"], ["inv(A)", "A^{-1}"], ["transpose(A)", "A^T"], ["det  rank  rref", "\\det A"], ["e^A", "e^A"], ["U,S,V=svd(A)", "A=USV^T"], ["nabla f(p)", "\\nabla f\\left(p\\right)"],
 ];
 const EXAMPLES = {
   "2d": ["y=\\sin x", "x^2+y^2=9", "y<2x+1", "r=1+\\cos\\theta", "\\left(\\cos t,\\sin t\\right)", "y=x^2\\left\\{0<x<2\\right\\}", "a=1", "\\left[1...5\\right]", "y_1\\sim mx_1+b"],
@@ -173,6 +127,9 @@ export class Editor {
     this.current = now;
     this.onChange(this.scene);
   }
+
+  /** Whether the user is moving the graph at this moment. */
+  get isMoving() { return !!this.graph?.isMoving; }
 
   travel(from, to) {
     this.flush();
@@ -308,7 +265,7 @@ export class Editor {
       button("?", "What to type", (event) => this.toggleHelp(event.currentTarget), "opens"));
     this.list = el("div", { class: "rows" });
     this.side = el("div", { class: "side" }, this.bar, this.list);
-    this.layout = el("div", { class: `editor ${mode === "none" ? "plain" : "split"}` }, this.side);
+    this.layout = el("div", { class: `editor ${mode === "none" ? "plain" : "split"}${mode === "3d" ? " space" : ""}` }, this.side);
     this.root.append(this.layout);
     if (mode !== "none") {
       const area = el("div", { class: "graph" });
@@ -324,6 +281,7 @@ export class Editor {
         },
         onPoint: (item, plot, place, drag) => this.dragPoint(item.row, plot, place, drag),
         onSelect: (row) => this.select(row),
+        onRest: () => this.onChange(this.scene),
         useGpu: () => this.usesGpu(),
       });
       if (mode === "3d") {
@@ -428,12 +386,7 @@ export class Editor {
 
   mathRow(row) {
     const view = {};
-    const field = new MathfieldElement();
-    field.mathVirtualKeyboardPolicy = "manual";
-    field.smartFence = true;
-    field.smartSuperscript = false;
-    field.popoverPolicy = "auto";
-    field.environmentPopoverPolicy = "off";
+    const field = newField();
     view.field = field;
     view.value = el("div", { class: "value" });
     view.error = el("div", { class: "error" });
@@ -448,6 +401,7 @@ export class Editor {
 
     view.edited = () => {
       if (field.value === row.latex) return;
+      correctTyping(field);
       row.latex = field.value;
       if (!/^[^=]*=/.test(row.latex)) {
         delete row.slider;
@@ -460,6 +414,7 @@ export class Editor {
     field.addEventListener("input", view.edited);
     field.addEventListener("keydown", (event) => {
       const at = this.indexOf(view);
+      const isDone = typeKey(field, event);
       if (field.mode === "latex" || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Enter") {
         event.preventDefault();
@@ -475,9 +430,9 @@ export class Editor {
         event.preventDefault();
         event.stopPropagation();
       }
-      else if (event.key.length === 1) {
-        if ("+-=*/<>,(~".includes(event.key)) leaveScript(field);
-        leaveDerivative(field, event.key);
+      else if (isDone) {
+        event.preventDefault();
+        event.stopPropagation();
       }
     }, true);
     field.addEventListener("move-out", (event) => {
@@ -487,12 +442,6 @@ export class Editor {
       const to = direction === "upward" ? at - 1 : direction === "downward" ? at + 1 : -1;
       if (this.rows[to]) this.focusRow(to);
     });
-    field.addEventListener("mount", () => {
-      field.menuItems = [];
-      // 5!= is a question; and dy has to stay two letters for dy/dx to become a fraction.
-      const { "!=": _, dx, dy, dt, ...shortcuts } = field.inlineShortcuts;
-      field.inlineShortcuts = { ...shortcuts, ...SHORTCUTS };
-    }, { once: true });
     field.value = row.latex;
     view.stop = () => {
       cancelAnimationFrame(view.playing);
@@ -871,8 +820,38 @@ export class Editor {
           }
           else this.insertRow(this.scene.rows.length, { ...this.newRow(), latex });
         } }))),
+      el("b", {}, "What a function does"), ...this.functionExamples(),
       el("p", {}, "Enter: next formula. → or Space: out of a fraction, a root or a power. ↑ ↓: between limits and formulas. Shift+Enter: finish."
         + (this.scene.mode === "3d" ? " Wheel: zoom inside the cube. Ctrl + wheel: the size of the cube." : "")));
+  }
+
+  /** A button for each function; it puts an example into the cell. */
+  functionExamples() {
+    const groups = Map.groupBy(FUNCTION_EXAMPLES, ([group]) => group);
+    const isBlank = () => this.scene.rows.every((row) => !(row.type === "note" ? row.text : row.latex)?.trim());
+    const load = (name, scene) => (event) => {
+      const button = event.currentTarget;
+      if (!isBlank() && !button.classList.contains("sure")) {  // the second click does it
+        for (const other of button.closest(".help").querySelectorAll(".sure")) other.classList.remove("sure"), other.textContent = other.dataset.name;
+        button.classList.add("sure");
+        button.textContent = `${name}: replace this cell?`;
+        return;
+      }
+      this.closePopup();
+      this.load(scene);
+    };
+    return [...groups].map(([group, examples]) => el("div", { class: "examples" }, el("span", {}, group), ...examples.map(([, name, scene]) =>
+      el("button", { "data-name": name, title: "Shows an example in this cell; Ctrl+Z brings back what is there now", onclick: load(name, scene) }, name))));
+  }
+
+  /** Puts another scene in the place of this one; undoing brings it back. */
+  load(scene) {
+    this.stopAll();
+    this.flush();
+    this.scene = structuredClone(scene);
+    this.build();
+    this.changed();
+    this.focusRow(this.rows.length - 1);
   }
 
   /** Marks the button of where the graph is seen from. */

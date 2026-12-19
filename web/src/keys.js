@@ -34,7 +34,7 @@ function correct(event) {
   if (us.shift !== null && !event.ctrlKey && !event.metaKey && !event.altKey) set("shiftKey", us.shift);
 }
 
-/** Has to run before anything else listens to keys. */
-export function correctKeys() {
-  for (const type of ["keydown", "keypress", "keyup"]) window.addEventListener(type, correct, true);
+/** Has to run before anything else listens to keys. isFor (event) tells which ones need it. */
+export function correctKeys(isFor = () => true) {
+  for (const type of ["keydown", "keypress", "keyup"]) window.addEventListener(type, (event) => { if (isFor(event)) correct(event); }, true);
 }

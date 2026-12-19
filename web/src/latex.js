@@ -14,16 +14,23 @@ export class MathError extends Error {}
 /** Functions written with a name. */
 export const FUNCTIONS = new Set(["sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "arccot", "arcsec",
   "arccsc", "sinh", "cosh", "tanh", "coth", "sech", "csch", "arsinh", "arcosh", "artanh", "ln", "log", "exp", "abs", "sign",
-  "floor", "ceil", "round", "mod", "gcd", "lcm", "min", "max", "mean", "median", "total", "length", "stdev", "var", "sort",
+  "floor", "ceil", "round", "mod", "gcd", "lcm", "min", "max", "mean", "median", "total", "len", "stdev", "var", "sort",
   "nCr", "nPr", "gamma", "erf", "sqrt", "distance", "midpoint", "hypot",
   "real", "imag", "arg", "conj",
-  "det", "inv", "transpose", "trace", "rank", "rref", "eigenvalues", "identity", "dot", "cross", "norm"]);
+  "det", "inv", "transpose", "trace", "rank", "rref", "eigenvalues", "identity", "dot", "cross", "norm", "segment",
+  "relu", "sigmoid", "gelu", "silu", "softplus", "softmax", "logsumexp", "grad", "hessian", "jacobian",
+  "iterate", "descent", "momentum", "adam", "path", "arrow", "svd", "singularvalues", "eigenvectors", "pinv",
+  "cond", "qr", "cholesky", "lowrank", "heatmap", "randn", "gauss", "entropy", "crossentropy", "kl",
+  "conv"]);
+
+/** Of these the first value can be the name of a function, and of path the second one. */
+const TAKES_FUNCTION = new Set(["grad", "hessian", "jacobian", "iterate", "descent", "momentum", "adam", "path"]);
 
 const FUNCTION_ALIASES = {
   asin: "arcsin", acos: "arccos", atan: "arctan", arctg: "arctan", tg: "tan", ctg: "cot", cotg: "cot", cosec: "csc",
   sh: "sinh", ch: "cosh", th: "tanh", asinh: "arsinh", acosh: "arcosh", atanh: "artanh", arcsinh: "arsinh", arccosh: "arcosh",
   arctanh: "artanh", sgn: "sign", signum: "sign", ceiling: "ceil", lg: "log", std: "stdev", lb: "log2",
-  Re: "real", Im: "imag", inverse: "inv", tr: "trace", eig: "eigenvalues", determinant: "det",
+  Re: "real", Im: "imag", inverse: "inv", tr: "trace", eig: "eigenvalues", determinant: "det", length: "len", conv2d: "conv", pseudo_inv: "pinv", pseudoinverse: "pinv",
 };
 
 const GREEK = new Set(("alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi " +
@@ -32,9 +39,9 @@ const GREEK = new Set(("alpha beta gamma delta epsilon varepsilon zeta eta theta
 const IGNORED = new Set(["left", "right", "mleft", "mright", "bigl", "bigr", "Bigl", "Bigr", "big", "Big", "displaystyle",
   "textstyle", "limits", "nolimits", ",", ":", ";", "!", " ", "quad", "qquad", "thinspace", "medspace", "enspace", "bigm"]);
 const SYMBOLS = {
-  cdot: "*", times: "×", ast: "*", div: "/", le: "<=", leq: "<=", leqslant: "<=", ge: ">=", geq: ">=", geqslant: ">=",
+  odot: "⊙", cdot: "*", times: "×", ast: "*", div: "/", le: "<=", leq: "<=", leqslant: "<=", ge: ">=", geq: ">=", geqslant: ">=",
   lt: "<", gt: ">", sim: "~", infty: "inf", lbrace: "{", rbrace: "}", "{": "{", "}": "}", lbrack: "[", rbrack: "]",
-  vert: "|", lvert: "|", rvert: "|", mid: "|", lfloor: "floor(", rfloor: ")floor", lceil: "ceil(", rceil: ")ceil",
+  Vert: "‖", lVert: "‖", rVert: "‖", "|": "‖", vert: "|", lvert: "|", rvert: "|", mid: "|", lfloor: "floor(", rfloor: ")floor", lceil: "ceil(", rceil: ")ceil",
   ldots: "...", dots: "...", cdots: "...", dotsc: "...", prime: "'", differentialD: "d", exponentialE: "e", imaginaryI: "i",
   lparen: "(", rparen: ")", degree: "deg", backslash: "\\\\", colon: ":", ne: "!=", neq: "!=",
 };
@@ -95,7 +102,7 @@ export function tokenize(latex) {
       if (latex[i] === "*") i++;
       while (/\s/.test(latex[i] ?? "")) i++;
       const raw = latex[i] === "{" ? group() : latex[i++] ?? "";
-      const word = raw.replace(/\\[,;:! ]|\s/g, "");
+      const word = raw.replace(/\\[,;:! ]|\s/g, "").replaceAll("\\_", "_");
       if (word === "d" && name !== "mathit") push("d");
       else if (word === "") continue;
       else if (FUNCTIONS.has(FUNCTION_ALIASES[word] ?? word) || FUNCTION_ALIASES[word]) push("func", FUNCTION_ALIASES[word] ?? word);
@@ -133,6 +140,8 @@ export function parse(latex, isFunction = () => null) {
   /** Where a "d" ends the expression instead of being a variable. */
   let integrals = 0;
   let integralVariable = null;
+  /** Whether the name of a function can stand for itself here, as in grad(f, p). */
+  let takesFunction = false;
   let inAbs = 0;
 
   const peek = (offset = 0) => tokens[p + offset] ?? { k: "end" };
@@ -202,7 +211,21 @@ export function parse(latex, isFunction = () => null) {
   function statement() {
     const first = expression();
     if (take("~")) return { t: "fit", a: first, b: expression() };
+    if (first.t === "id" && isOp(",")) return several(first.n);
     return first;
+  }
+
+  /** U, S, V = svd(A): a name for each thing in a list. */
+  function several(first) {
+    const names = [first];
+    while (take(",")) {
+      const next = expression();
+      const isLast = next.t === "cmp" && next.ops.length === 1 && next.ops[0] === "=" && next.items[0].t === "id";
+      if (!isLast && next.t !== "id") throw new MathError("Write names before the equals sign: U, S, V = svd(A)");
+      names.push(isLast ? next.items[0].n : next.n);
+      if (isLast) return { t: "several", names, node: next.items[1] };
+    }
+    throw unfinished();
   }
 
   /** Comparisons, the loosest binding. */
@@ -231,15 +254,16 @@ export function parse(latex, isFunction = () => null) {
     if (["num", "id", "func", "d", "open"].includes(token.k)) return true;
     if (token.k === "cmd") return !["end", "\\"].includes(token.v);
     if (token.k !== "op") return false;
-    if (token.v === "|") return inAbs === 0;
+    if (token.v === "|" || token.v === "‖") return inAbs === 0;
     return ["(", "[", "{", "inf", "floor(", "ceil("].includes(token.v);
   }
 
   function product() {
     let a = isDifferential() && integralVariable === null ? { t: "num", v: 1 } : unary();
     for (;;) {
-      if (take("*")) a = { t: "mul", a, b: unary() };
+      if (take("*")) a = { t: "mul", a, b: unary(), isDot: true };
       else if (take("×")) a = { t: "cross", a, b: unary() };  // of numbers it is the same as the line above
+      else if (take("⊙")) a = { t: "entrywise", a, b: unary() };
       else if (take("/")) a = { t: "div", a, b: unary() };
       else if (isDifferential()) {
         if (integralVariable !== null) return a;
@@ -336,12 +360,16 @@ export function parse(latex, isFunction = () => null) {
   }
 
   function functionCall(f) {
+    if ((f === "kl" || f === "qr") && !isOp("(")) return { t: "mul", a: { t: "id", n: f[0] }, b: { t: "id", n: f[1] } };  // k times l
     let sub = null;
     let exp = null;
     if (take("_")) sub = argument();
     if (take("^")) exp = exponent();
     if (exp && !sub && take("_")) sub = argument();
+    const outer = takesFunction;
+    takesFunction = TAKES_FUNCTION.has(f);
     const args = functionArguments();
+    takesFunction = outer;
     if (sub) {
       if (f !== "log") throw new MathError(`${f} has no subscript`);
       args.push(sub);
@@ -532,6 +560,7 @@ export function parse(latex, isFunction = () => null) {
           else break;
         }
         const exp = isOp("^") ? (p++, exponent()) : null;
+        if (takesFunction && !exp && !order && (isOp(",") || isOp(")"))) return { t: "fn", n };
         if (!take("(")) throw new MathError(`${n} is a function, write ${n}(...)`);
         const args = parenthesized();
         const call = order ? { t: "prime", f: n, order, args } : { t: "call", f: n, args };
@@ -559,6 +588,26 @@ export function parse(latex, isFunction = () => null) {
       expect("|");
       return { t: "call", f: "abs", args: [a] };
     }
+    if (take("‖")) {
+      inAbs++;
+      const a = expression();
+      inAbs--;
+      expect("‖");
+      let kind = null;  // the 1, 2, ∞, F or * below
+      if (take("_")) {
+        const start = p;
+        const braces = peek().k === "open" ? 1 : 0;
+        const only = peek(braces);
+        const isAlone = !braces || peek(2).k === "close";
+        if (isAlone && (only.k === "id" && only.v === "F" || only.k === "op" && only.v === "*")) {
+          p = start + (braces ? 3 : 1);
+          kind = only.v;
+        }
+        else kind = argument();
+      }
+      return { t: "norm", a, kind };
+    }
+    if (take("×")) return { t: "id", n: "x" };  // typed as "xx" where only a letter makes sense: e^{-×^2}
     for (const f of ["floor", "ceil"]) {
       if (take(f + "(")) {
         const a = expression();
@@ -566,7 +615,7 @@ export function parse(latex, isFunction = () => null) {
         return { t: "call", f, args: [a] };
       }
     }
-    if (["+", "*", "×", "/", "=", "^", "_", ")", "]", "}", ",", "<", ">", "<=", ">=", "|", "&"].includes(token.v)) throw unfinished();
+    if (["+", "*", "⊙", "‖", "/", "=", "^", "_", ")", "]", "}", ",", "<", ">", "<=", ">=", "|", "&"].includes(token.v)) throw unfinished();
     throw new MathError(`Cannot calculate "${token.v}"`);
   }
 
@@ -596,6 +645,12 @@ export function parse(latex, isFunction = () => null) {
       }
       return { t: "call", f: "sqrt", args: [argument()] };
     }
+    if (c === "nabla") {  // ∇f(p), or ∇f(1, 2)
+      const n = name();
+      if (!isFunction(n) || !take("(")) throw new MathError("Write ∇ before a function of another row, and the place: ∇f(p)");
+      const place = parenthesized();
+      return { t: "call", f: "grad", args: [{ t: "fn", n }, place.length === 1 ? place[0] : { t: "matrix", rows: place.map((item) => [item]) }] };
+    }
     if (c === "binom" || c === "dbinom") return { t: "call", f: "nCr", args: [argument(), argument()] };
     if (c === "bar" || c === "overline") return { t: "call", f: "conj", args: [argument()] };
     if (c === "sum") return bigOperator("sum");
@@ -612,6 +667,21 @@ export function parse(latex, isFunction = () => null) {
   const result = statement();
   if (p < tokens.length) throw isOp("empty") ? unfinished() : new MathError("Cannot read this formula");
   return result;
+}
+
+/**
+ * An integral whose dx was typed without leaving the exponent before, as in ∫e^{-x^2dx}, with the dx behind the exponent;
+ * null for everything else.
+ */
+export function withLoweredDifferential(latex) {
+  const found = /^(.*\\int.*\^\{.*[^{\\a-zA-Z(^_+\-]\s*|.*\\int.*\^\{(?:.*[^\\a-zA-Z])?[a-zA-Z])d([a-zA-Z])(\}+)$/.exec(latex);
+  if (!found) return null;
+  const [, before, v, braces] = found;
+  // Every integral may have its own already.
+  const count = (text, pattern) => text.match(pattern)?.length ?? 0;
+  const letters = before.replace(/\\differentialD/g, "d").replace(/\\(?!int(?![a-zA-Z]))[a-zA-Z]+/g, " ").replace(/\\int/g, " ");
+  if (count(letters, /d\s*[a-zA-Z]/g) >= count(before, /\\int(?![a-zA-Z])/g)) return null;
+  return `${before}${braces}d${v}`;
 }
 
 /** The name and parameters if the formula defines a function, f(x, y) = ...; null otherwise. */
@@ -681,3 +751,19 @@ function splitCells(text) {
   }
   return cells;
 }
+
+/** Functions that LaTeX has a command for; the others are written with \operatorname. */
+const LATEX_FUNCTIONS = new Set(["det", "gcd", "arg", "min", "max", "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth",
+  "arcsin", "arccos", "arctan", "ln", "log", "exp", "dim", "ker"]);
+
+/** The formula in LaTeX that everyone knows (amsmath, MathJax), without the formula editor's own commands. */
+export const portableLatex = (latex) => latex
+  .replace(/\\placeholder(\[[^\]]*\])?\{[^}]*\}/g, "\\square ")
+  .replace(/\\operatorname\{\\mathrm\{(\w+)\}\}/g, "\\operatorname{$1}")
+  .replace(/\\operatorname\{(\w+)\}\s*/g, (all, name) => LATEX_FUNCTIONS.has(name) ? `\\${name} ` : `\\operatorname{${name}}`)
+  .replace(/(^|[{&(=+\-]|\\frac\{[^{}]*\}\{)?\s*\\differentialD\s*/g, (all, before) => before === undefined ? "\\,d" : `${before}d`)
+  .replace(/\\exponentialE(?![a-zA-Z])\s*/g, "e").replace(/\\imaginaryI(?![a-zA-Z])\s*/g, "i")
+  .replace(/\\mleft/g, "\\left").replace(/\\mright/g, "\\right")
+  .replace(/\\lbrack\s*/g, "[").replace(/\\rbrack\s*/g, "]").replace(/\\(left|right)\\([lr])brace\s*/g, (all, side, b) => `\\${side}\\${b === "l" ? "{" : "}"}`)
+  .replace(/\\degree(?![a-zA-Z])\s*/g, "^{\\circ}")
+  .trim();

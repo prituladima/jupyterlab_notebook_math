@@ -96,7 +96,7 @@ const unit = (a) => {
   return [a[0] / length, a[1] / length, a[2] / length];
 };
 
-function surfaceMesh({ axis, f }, box, color) {
+function surfaceMesh({ axis, f }, box, color, cells = SURFACE_CELLS) {
   const others = [0, 1, 2].filter((c) => c !== axis);
   return gridMesh((s, t) => {
     const a = box.from(others[0], 2 * s - 1);
@@ -106,7 +106,7 @@ function surfaceMesh({ axis, f }, box, color) {
     p[others[1]] = 2 * t - 1;
     p[axis] = box.to(axis, f(a, b));
     return p;
-  }, SURFACE_CELLS, SURFACE_CELLS, color, { axis });
+  }, cells, cells, color, { axis });
 }
 
 function patchMesh({ at }, ranges, box, color) {
@@ -211,22 +211,37 @@ function implicitMesh({ f }, box, color) {
   return { position, normal, index, color };
 }
 
-/** An arrow from (0, 0, 0), cut off at the sides of the box: a line, and a cone if its end is inside. */
-function arrowShapes(to, box, rgb) {
-  const [a, b] = [box.point([0, 0, 0]).map((v) => Math.max(v, -1e3)), box.point(to)];  // 0 on a logarithmic axis is infinitely far away
-  if (!b.every(Number.isFinite)) return {};
+/** From where to where, 0 is a and 1 is b, a line is inside of the box; null when it is outside. */
+function clipToBox(a, b) {
   let [from, until] = [0, 1];
   for (let axis = 0; axis < 3; axis++) {
     const step = b[axis] - a[axis];
     if (step === 0) {
-      if (Math.abs(a[axis]) > 1) return {};
+      if (Math.abs(a[axis]) > 1) return null;
       continue;
     }
-    const [s, t] = [(-Math.sign(step) - a[axis]) / step, (Math.sign(step) - a[axis]) / step];
-    from = Math.max(from, s);
-    until = Math.min(until, t);
+    from = Math.max(from, (-Math.sign(step) - a[axis]) / step);
+    until = Math.min(until, (Math.sign(step) - a[axis]) / step);
   }
-  if (from > until) return {};
+  return from <= until ? [from, until] : null;
+}
+
+/** The part of a line between two places that is in the box, as places in it. */
+function segmentPoints(from, to, box) {
+  const at = (t) => from.map((v, axis) => v + (to[axis] - v) * t);
+  if (box.logs.some(Boolean)) return Array.from({ length: 401 }, (_, i) => box.point(at(i / 400)));  // not straight there
+  const [a, b] = [box.point(from), box.point(to)];
+  const part = [...a, ...b].every(Number.isFinite) ? clipToBox(a, b) : null;
+  return part ? part.map((t) => a.map((v, axis) => v + (b[axis] - v) * t)) : [];
+}
+
+/** An arrow, from (0, 0, 0) if it is not said from where, cut off at the sides of the box: a line, and a cone if its end is inside. */
+function arrowShapes({ from: start = [0, 0, 0], to }, box, rgb) {
+  const [a, b] = [box.point(start).map((v) => Math.max(v, -1e3)), box.point(to)];  // 0 on a logarithmic axis is infinitely far away
+  if (!b.every(Number.isFinite)) return {};
+  const part = clipToBox(a, b);
+  if (!part) return {};
+  const [from, until] = part;
   const at = (t) => a.map((v, axis) => v + (b[axis] - v) * t);
   const length = Math.hypot(...b.map((v, axis) => v - a[axis]));
   if (until < 1 || length < 1e-9) return { line: [at(from), at(until)] };
@@ -269,16 +284,28 @@ export function buildScene(items, view) {
   for (const { color, plots, ranges, seeThrough } of items) {
     const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
     const surfaces = [];
+    // A list of many surfaces: each of them a bit coarser.
+    const cells = Math.round(Math.max(40, Math.min(SURFACE_CELLS, SURFACE_CELLS * Math.sqrt(12 / plots.length))));
     for (const plot of plots) {
-      if (plot.type === "surface") surfaces.push(cutOff(surfaceMesh(plot, box, rgb), plot.only ? [plot.only] : [], box));
+      if (plot.type === "surface") surfaces.push(cutOff(surfaceMesh(plot, box, rgb, cells), plot.only ? [plot.only] : [], box));
       else if (plot.type === "patch") surfaces.push(patchMesh(plot, ranges, box, rgb));
       else if (plot.type === "implicit3") surfaces.push(cutOff(implicitMesh(plot, box, rgb), plot.only ? [plot.only] : [], box));
       else if (plot.type === "solid") surfaces.push(...solidMeshes(plot, box, rgb));
-      else if (plot.type === "vector3") {
-        const { line, mesh } = arrowShapes(plot.to, box, rgb);
+      else if (plot.type === "arrow3") {
+        const { line, mesh } = arrowShapes(plot, box, rgb);
         if (line) scene.curves.push({ rgb, points: line, radius: 2.2 });
         if (mesh) scene.meshes.push(mesh);
       }
+      else if (plot.type === "path3") {
+        const places = plot.points.map((p) => box.point(p));
+        scene.curves.push({ rgb, points: places, radius: 1.8 });
+        const isCrowded = places.length > 400 * plot.every;
+        places.forEach((p, i) => {
+          if (i === places.length - 1) scene.points.push({ p, rgb });
+          else if (i % plot.every === 0 && !isCrowded) scene.points.push({ p, rgb, radius: 3.6 });
+        });
+      }
+      else if (plot.type === "segment3") scene.curves.push({ rgb, points: segmentPoints(plot.from, plot.to, box), radius: 2.2 });
       else if (plot.type === "points3") for (const p of plot.points) scene.points.push({ p: box.point(p), rgb });
       else if (plot.type === "curve3") {
         const [min, max] = ranges.t;
@@ -432,7 +459,7 @@ export function compose(width, height, view, scene, { grid = true, axes = true, 
   const [ox, oy, oz] = origin;
 
   for (const { points, rgb, radius } of scene.curves) for (const piece of projectInside(points, camera)) frame.lines.push({ points: piece, radius, rgb });
-  for (const { p, rgb } of scene.points) if (inBox(p)) frame.balls.push({ p: camera.project(...p), radius: 6, rgb });
+  for (const { p, rgb, radius = 6 } of scene.points) if (inBox(p)) frame.balls.push({ p: camera.project(...p), radius, rgb });
 
   if (grid) {  // on the plane of x and y, which is a faint surface itself
     scene.plane ??= { meshes: [gridMesh((s, t) => [2 * s - 1, 2 * t - 1, oz], 1, 1, PLANE)], opacity: PLANE_OPACITY };
@@ -454,9 +481,11 @@ export function compose(width, height, view, scene, { grid = true, axes = true, 
     }
     for (const a of [-1, 1]) {
       for (const b of [-1, 1]) {
-        line([-1, a, b], [1, a, b], 0.45, EDGE);
-        line([a, -1, b], [a, 1, b], 0.45, EDGE);
-        line([a, b, -1], [a, b, 1], 0.45, EDGE);
+        // Not where an axis is, for the same reason.
+        const isAxis = (u, v) => axes && Math.abs(a - u) < 1e-3 && Math.abs(b - v) < 1e-3;
+        if (!isAxis(oy, oz)) line([-1, a, b], [1, a, b], 0.45, EDGE);
+        if (!isAxis(ox, oz)) line([a, -1, b], [a, 1, b], 0.45, EDGE);
+        if (!isAxis(ox, oy)) line([a, b, -1], [a, b, 1], 0.45, EDGE);
       }
     }
   }
@@ -520,11 +549,25 @@ export function compose(width, height, view, scene, { grid = true, axes = true, 
   return frame;
 }
 
+/** The last few that were used, by their size: while a graph turns there is one size, and a finer one when it stops. */
+const rasters = new Map();
+
+function rasterOf(width, height) {
+  const key = `${width} ${height}`;
+  const found = rasters.get(key) ?? { raster: new Raster(width, height), canvas: new OffscreenCanvas(width, height) };
+  rasters.delete(key);
+  rasters.set(key, found);
+  if (rasters.size > 2) rasters.delete(rasters.keys().next().value);
+  found.raster.clear();
+  return found;
+}
+
 /** Draws with the processor. quality is the number of pixels calculated for a pixel of ctx's units, per side. */
-export function drawSpace(ctx, width, height, view, scene, options, quality = 2) {
+export function drawSpace(ctx, width, height, view, scene, options, quality = 2, isMoving = false) {
   const [w, h] = [Math.max(1, Math.round(width * quality)), Math.max(1, Math.round(height * quality))];
   const frame = compose(w, h, view, scene, options);
-  const raster = new Raster(w, h);
+  const { raster, canvas } = rasterOf(w, h);
+  raster.isDark = !!options?.isDark;
   for (const mesh of frame.meshes) raster.mesh(mesh, frame.camera);
   for (const { points, radius, rgb } of frame.lines) raster.line(points, radius * quality, rgb);
   for (const { p, radius, rgb } of frame.balls) raster.ball(p, radius * quality, rgb);
@@ -532,8 +575,7 @@ export function drawSpace(ctx, width, height, view, scene, options, quality = 2)
     raster.text(corners, textMask(text, font, Math.hypot(corners[0][0] - corners[3][0], corners[0][1] - corners[3][1])), rgb);
   }
   if (frame.layers.length) raster.layers(frame.layers, frame.camera);
-  const canvas = new OffscreenCanvas(w, h);
   canvas.getContext("2d").putImageData(raster.image, 0, 0);
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = isMoving ? "low" : "high";
   ctx.drawImage(canvas, 0, 0, width, height);
 }

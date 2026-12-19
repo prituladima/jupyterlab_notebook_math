@@ -16,12 +16,13 @@ export class Graph {
    * @param onView   (view) the user has moved or zoomed the graph
    * @param onPoint  (item, plot, [x, y], drag) the user drags a point; returns false for points that cannot be moved
    * @param onSelect (row) the user pressed on a curve
+   * @param onRest   () the mouse was released
    * @param useGpu   () whether 3D graphs are to be drawn by the graphics card
    */
-  constructor(element, { onView, onPoint, onSelect, useGpu }) {
+  constructor(element, { onView, onPoint, onSelect, onRest, useGpu }) {
     this.element = element;
     this.useGpu = useGpu;
-    Object.assign(this, { onView, onPoint, onSelect });
+    Object.assign(this, { onView, onPoint, onSelect, onRest });
     this.canvas = element.appendChild(document.createElement("canvas"));
     this.overlay = element.appendChild(document.createElement("canvas"));
     this.items = [];
@@ -70,6 +71,9 @@ export class Graph {
     this.onView(view);
     this.draw();
   }
+
+  /** Whether it is being moved: then everything that takes time has to wait. */
+  get isMoving() { return !!this.drag || !!this.heading; }
 
   /** Whether a 3D graph is seen from the top, or is turning there. */
   get isFromTop() {
@@ -199,9 +203,10 @@ export class Graph {
     clearTimeout(this.refine);
     clearTimeout(this.search);
     const gpu = this.gpu();
+    const options = { ...this.scene, isDark: document.body.classList.contains("dark") };
     if (gpu) {
       this.space ??= buildScene(this.items, this.view);
-      gpu.draw(width, height, ratio, this.view, this.space, this.scene);
+      gpu.draw(width, height, ratio, this.view, this.space, options);
       this.notable = [];
     }
     else if (this.is3d) {
@@ -210,13 +215,15 @@ export class Graph {
       ctx.fillRect(0, 0, width, height);
       const started = performance.now();
       const quality = fine ? Math.max(3, 2 * ratio) : this.quality;
-      drawSpace(ctx, width, height, this.view, this.space, this.scene, quality);
+      drawSpace(ctx, width, height, this.view, this.space, options, quality, !fine);
       if (!fine) {  // while turning, as fine as this computer can do smoothly
-        const time = performance.now() - started;
-        if (time > 40 && quality > 1) this.quality = quality > 1.5 ? 1.5 : 1;
-        else if (time < 14 && quality < 2) this.quality = quality < 1.5 ? 1.5 : 2;
+        // A screen shows a frame every 16 ms, and the browser needs some of them too.
+        this.time = 0.7 * (this.time ?? 8) + 0.3 * (performance.now() - started);
+        if (this.time > 12 && quality > 1) [this.quality, this.time] = [quality > 1.5 ? 1.5 : 1, 8];
+        else if (this.time < 4 && quality < 2) [this.quality, this.time] = [quality < 1.5 ? 1.5 : 2, 8];
       }
-      if (!fine) this.refine = setTimeout(() => this.render(true), 120);
+      // Not at once when the mouse only rests while it is pressed: a fine picture would delay the next movement.
+      if (!fine) this.refine = setTimeout(() => this.render(true), this.drag ? 300 : 120);
       this.notable = [];
     }
     else {
@@ -366,6 +373,7 @@ export class Graph {
   up() {
     if (this.drag?.curve) this.setMark(null);
     this.drag = null;
+    this.onRest();
   }
 
   wheel(event) {

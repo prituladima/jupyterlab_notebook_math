@@ -64,7 +64,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install build jupyterlab
 npm install
 npm test
-python -m build --wheel      # makes dist/jupyterlab_notebook_math-0.1.0-py3-none-any.whl
+python -m build --wheel      # makes dist/jupyterlab_notebook_math-0.6.1-py3-none-any.whl
 ```
 
 - `src/` is the extension; `src/kind.js` has what is special about Math, the rest is the same in all three extensions.

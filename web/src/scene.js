@@ -11,23 +11,32 @@ import { analyze } from "./engine.js";
 import { DEFAULT_VIEW as DEFAULT_PLANE } from "./plot2d.js";
 import { DEFAULT_VIEW as DEFAULT_SPACE } from "./plot3d.js";
 import { readScene, writeScene } from "./format.js";
+import { portableLatex } from "./latex.js";
+
+export { portableLatex };
 
 export const COLORS = ["#d0433b", "#2f6fb7", "#2e8b57", "#7048b0", "#e0761a", "#333333"];
 
 export const emptyScene = () => ({ mode: null, rows: [], view: DEFAULT_PLANE, view3: DEFAULT_SPACE, degrees: false, complex: false, polar: false, grid: true, axes: true });
+
+/** "xx" was a times sign until 0.7, also where only a letter makes sense: e^{-×^2}. */
+const withoutStrayTimes = (latex) => latex.replace(/(^|[-+=({,^<>]|\\left\(|\\(?:cdot|times)(?![a-zA-Z]))(\s*)\\times(?![a-zA-Z])/g, "$1$2x");
+/** ||v|| was typed as two empty pairs of bars until 0.7. */
+const withNorms = (latex) => latex.replace(/\\left\|\\right\|(.+?)\\left\|\\right\|/g, "\\left\\Vert $1\\right\\Vert");
+const repaired = (scene) => ({ ...scene, rows: scene.rows.map((row) => row.latex ? { ...row, latex: withNorms(withoutStrayTimes(row.latex)) } : row) });
 
 /** The text of a scene in the notebook, see format.js. */
 export const storeScene = (scene) => writeScene(scene, emptyScene());
 
 /** Reads what storeScene has written, or the JSON of the versions before 0.5. */
 export function parseScene(text) {
-  if (text && !text.startsWith("{")) return readScene(text, emptyScene());
+  if (text && !text.startsWith("{")) return repaired(readScene(text, emptyScene()));
   const scene = { ...emptyScene(), ...(text ? JSON.parse(text) : {}) };
   const { size, ...view } = scene.view3;
   if (size) scene.view3 = { ...view, x: [-size, size], y: [-size, size], z: [-size, size] };  // saved by version 0.1
   const { top } = scene.view3.before ?? {};  // until 0.4 there was one for each side
   if (top || scene.view3.before?.side) scene.view3 = { ...scene.view3, before: top };
-  return scene;
+  return repaired(scene);
 }
 
 export const isEmpty = (scene) => !scene.rows.some((row) => (row.type === "note" ? row.text : row.latex)?.trim());
@@ -49,22 +58,6 @@ export function evaluateScene(scene, selected = -1) {
   });
   return { results, items };
 }
-
-/** Functions that LaTeX has a command for; the others are written with \operatorname. */
-const LATEX_FUNCTIONS = new Set(["det", "gcd", "arg", "min", "max", "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth",
-  "arcsin", "arccos", "arctan", "ln", "log", "exp", "dim", "ker"]);
-
-/** The formula in LaTeX that everyone knows (amsmath, MathJax), without the formula editor's own commands. */
-export const portableLatex = (latex) => latex
-  .replace(/\\placeholder(\[[^\]]*\])?\{[^}]*\}/g, "\\square ")
-  .replace(/\\operatorname\{\\mathrm\{(\w+)\}\}/g, "\\operatorname{$1}")
-  .replace(/\\operatorname\{(\w+)\}\s*/g, (all, name) => LATEX_FUNCTIONS.has(name) ? `\\${name} ` : `\\operatorname{${name}}`)
-  .replace(/(^|[{&(=+\-]|\\frac\{[^{}]*\}\{)?\s*\\differentialD\s*/g, (all, before) => before === undefined ? "\\,d" : `${before}d`)
-  .replace(/\\exponentialE(?![a-zA-Z])\s*/g, "e").replace(/\\imaginaryI(?![a-zA-Z])\s*/g, "i")
-  .replace(/\\mleft/g, "\\left").replace(/\\mright/g, "\\right")
-  .replace(/\\lbrack\s*/g, "[").replace(/\\rbrack\s*/g, "]").replace(/\\(left|right)\\([lr])brace\s*/g, (all, side, b) => `\\${side}\\${b === "l" ? "{" : "}"}`)
-  .replace(/\\degree(?![a-zA-Z])\s*/g, "^{\\circ}")
-  .trim();
 
 /**
  * Everything as LaTeX to paste into a document with amsmath and amssymb. Values are included where the formula asks for them

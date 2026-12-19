@@ -112,10 +112,17 @@ class CellEditor extends Widget {
     }
   }
 
+  /** Whether the stored picture has to be made anew although the scene is the same. */
+  needsPicture() {
+    const { attachments } = this.cell.model;
+    if (!this.scene || !sourceOf(this.cell).includes(kind.picture)) return false;
+    return !attachments.has(kind.attachment) || !!kind.isOutdated?.(attachments.get(kind.attachment).data["image/png"], this.scene);
+  }
+
   openScene() {
     this.frame.contentWindow.focus();
     this.page.open("cell", this.scene, this.owner.theme().dark);
-    if (this.scene && !this.cell.model.attachments.has(kind.attachment) && sourceOf(this.cell).includes(kind.picture)) {
+    if (this.needsPicture()) {
       this.picture.due = true;
       this.page.picture("cell", this.scene);
     }
@@ -206,7 +213,10 @@ class NotebookCells {
     this.notebook.modelChanged.connect(this.watchModel, this);
     this.notebook.activeCellChanged.connect((_, cell) => { if (this.editor && this.editor.cell !== cell) this.finish(this.editor); });
     this.watchModel();
-    const themeChanged = () => this.editor?.setTheme(this.theme());
+    const themeChanged = () => {
+      this.editor?.setTheme(this.theme());
+      for (const cell of this.notebook.widgets) if (this.known.has(cell)) for (const image of cell.node.querySelectorAll("img")) this.showForTheme(cell, image);
+    };
     themes?.themeChanged.connect(themeChanged);
     panel.disposed.connect(() => themes?.themeChanged.disconnect(themeChanged));
   }
@@ -224,6 +234,22 @@ class NotebookCells {
     watch();
   }
 
+  /** Pictures may have another one for dark themes in them. */
+  showForTheme(cell, image) {
+    if (!kind.darkPictureIn || image.alt !== kind.pictureName || !kind.text.isScene(sourceOf(cell))) return;
+    const { dark } = this.theme();
+    if (!dark && image.dataset.light) {
+      image.src = image.dataset.light;
+      delete image.dataset.light;
+    }
+    if (!dark || image.dataset.light) return;
+    const png = cell.model.attachments.get(kind.attachment)?.data["image/png"];
+    const other = png && kind.darkPictureIn(png);
+    if (!other) return;
+    image.dataset.light = image.src;
+    image.src = `data:image/jpeg;base64,${other}`;
+  }
+
   watchCell(cell) {
     if (this.known.has(cell) || cell.isDisposed || !isMarkdown(cell)) return;
     this.known.add(cell);
@@ -233,6 +259,7 @@ class NotebookCells {
     cell.node.addEventListener("load", ({ target }) => {  // pictures have more pixels than they are large, to be sharp
       if (target.tagName !== "IMG" || target.alt !== kind.pictureName || !kind.text.isScene(sourceOf(cell))) return;
       target.style.width = `${target.naturalWidth / (kind.text.pictureScale?.(sourceOf(cell)) ?? PICTURE_SCALE)}px`;
+      this.showForTheme(cell, target);
     }, true);
     cell.renderedChanged.connect((_, rendered) => {
       if (rendered) this.asText.delete(cell);

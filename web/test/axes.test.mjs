@@ -60,7 +60,7 @@ test("curves on logarithmic axes", () => {
 
 test("space with a logarithmic axis", () => {
   const view = { ...emptyScene().view3, z: [0, 4], log: "z" };
-  const scene = buildScene([{ color: "#d0433b", plots: [{ type: "points3", points: [[0, 0, 100], [5, -5, 1]] }, { type: "vector3", to: [1, 1, 10] }], ranges: {} }], view);
+  const scene = buildScene([{ color: "#d0433b", plots: [{ type: "points3", points: [[0, 0, 100], [5, -5, 1]] }, { type: "arrow3", to: [1, 1, 10] }], ranges: {} }], view);
   assert.deepEqual(scene.points.map(({ p }) => p), [[0, 0, 0], [1, -1, -1]]);
   assert.ok(scene.curves[0].points.flat().every(Number.isFinite));
 });
